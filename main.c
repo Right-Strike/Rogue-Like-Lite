@@ -81,6 +81,7 @@ int main(void)
         }
             
         EndDrawing();
+        
     }
 
     // Fermeture
