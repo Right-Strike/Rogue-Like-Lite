@@ -11,6 +11,7 @@ int main(void)
             ClearBackground(RAYWHITE);
             DrawText("Welcome to Rogue Like MMO!", 190, 200, 20, ORANGE);
         EndDrawing();
+        
     }
 
     CloseWindow();
