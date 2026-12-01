@@ -34,15 +34,15 @@ int main(void)
     while (!WindowShouldClose())
     {
         // Générer une nouvelle salle avec R
-        if (IsKeyPressed(KEY_R))
-        {
-            generateRoom(&room, NO_ENTRANCE);
+        //if (IsKeyPressed(KEY_R))
+        //{
+            //generateRoom(&room, NO_ENTRANCE);
 
-            SetWindowSize(
-                room.width * TILE_SIZE,
-                room.height * TILE_SIZE
-            );
-        }
+            //SetWindowSize(
+                //room.width * TILE_SIZE,
+                //room.height * TILE_SIZE
+            //);
+        //}
 
         if(IsKeyPressed(KEY_ENTER)){
             affiche = true;
@@ -65,6 +65,14 @@ int main(void)
                 
         }
         else{
+
+            //generateRoom(&room, NO_ENTRANCE);
+
+            SetWindowSize(
+                room.width * TILE_SIZE,
+                room.height * TILE_SIZE
+            );
+
             ClearBackground(BLACK);
 
             drawRoom(&room);
