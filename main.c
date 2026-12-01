@@ -1,18 +1,52 @@
-
 #include "raylib.h"
+#include "dungeon.h"
+#include <stdlib.h>
+#include <time.h>
 
 int main(void)
 {
-    InitWindow(800, 450, "raylib example - basic window");
+    // Initialisation du hasard
+    srand(time(NULL));
 
+    // Création d'une salle
+    Room room;
+
+    generateRoom(&room, NO_ENTRANCE);
+
+    // Initialisation de la fenêtre
+    InitWindow(
+        room.width * TILE_SIZE,
+        room.height * TILE_SIZE,
+        "Mon Roguelike"
+    );
+
+    SetTargetFPS(60);
+
+    // Boucle principale
     while (!WindowShouldClose())
     {
+        // Générer une nouvelle salle avec R
+        if (IsKeyPressed(KEY_R))
+        {
+            generateRoom(&room, NO_ENTRANCE);
+
+            SetWindowSize(
+                room.width * TILE_SIZE,
+                room.height * TILE_SIZE
+            );
+        }
+
+        // Affichage
         BeginDrawing();
-            ClearBackground(RAYWHITE);
-            DrawText("Welcome to Rogue Like MMO!", 190, 200, 20, ORANGE);
+
+        ClearBackground(BLACK);
+
+        drawRoom(&room);
+
         EndDrawing();
     }
 
+    // Fermeture
     CloseWindow();
 
     return 0;
