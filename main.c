@@ -1,11 +1,10 @@
 #include "raylib.h"
 #include <stdio.h>
 #include <stdbool.h>
+
 #include "dungeon.h"
 #include <stdlib.h>
 #include <time.h>
-
-
 
 int main(void)
 {
@@ -84,7 +83,38 @@ int main(void)
         
     }
 
-    // Fermeture
+    // Fermetur
+
+    while (!WindowShouldClose())
+    {
+
+        if(IsKeyPressed(KEY_ENTER)){
+            affiche = true;
+        }
+
+        //section de dessin
+        BeginDrawing();
+
+            ClearBackground(BLUE);
+
+            //Menu jeu
+            if (!affiche) {
+                DrawTexturePro(background,
+                    (Rectangle){0, 0, background.width, background.height},
+                    (Rectangle){0, 0, 800, 450},
+                    (Vector2){0, 0},
+                    0,
+                    WHITE
+                );
+
+                DrawText("Welcome to Rogue Like MMO!", 190, 200, 20, ORANGE);
+                
+            }
+            
+        EndDrawing();
+
+
+    }
     CloseWindow();
 
     return 0;
