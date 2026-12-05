@@ -11,6 +11,8 @@
 #define RIGHT 3
 #define NO_ENTRANCE -1
 
+#include <stdbool.h>
+
 typedef struct {
     int map[MAX_HEIGHT][MAX_WIDTH];
 
@@ -18,6 +20,8 @@ typedef struct {
     int height;
 
     int doors[4];
+
+    bool visible;
 
 } Room;
 
