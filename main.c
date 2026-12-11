@@ -1,57 +1,61 @@
-
 #include "raylib.h"
-#include <stdio.h>
-#include <stdbool.h>
-#include <stdlib.h>
-#include <time.h>
 #include "dungeon.h"
 
-// Affichage du menu
-void Menu(void)
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#define IMAGE_JOUEUR   "guerrier.png"
+#define TAILLE_JOUEUR  30.0f    // Largeur et hauteur du joueur en pixels
+#define VITESSE_JOUEUR 200.0f   // Pixels par seconde
+
+static void dessinerMenu(void)
 {
-    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), WHITE);
-    DrawText("Welcome to Rogue Like MMO!", 190, 200, 20, ORANGE);
-    DrawText("Appuyez sur ENTREE pour jouer", 190, 250, 20, BLACK);
+    const char *titre = "Welcome to Rogue Like MMO!";
+    const char *instruction = "Appuyez sur ENTREE pour jouer";
+
+    int centreX = GetScreenWidth() / 2;
+    int centreY = GetScreenHeight() / 2;
+
+    DrawText(titre, centreX - MeasureText(titre, 24) / 2,
+             centreY - 30, 24, ORANGE);
+
+    DrawText(instruction, centreX - MeasureText(instruction, 18) / 2,
+             centreY + 15, 18, DARKGRAY);
 }
 
-// Affichage des salles sauvegardees
-void sauvegardeRoom(Room *ls, int taille)
+static void nouvelleSalle(Room *room, Rectangle *joueur)
 {
-    for (int i = 0; i < taille; i++)
-    {
-        if (ls[i].visible)
-        {
-            drawRoom(&ls[i]);
-        }
-    }
+    generateRoom(room, NO_ENTRANCE);
+    room->visible = true;
+
+    // Placer le joueur au centre de la case centrale.
+    joueur->x = (room->width / 2) * TILE_SIZE
+              + (TILE_SIZE - joueur->width) / 2.0f;
+
+    joueur->y = (room->height / 2) * TILE_SIZE
+              + (TILE_SIZE - joueur->height) / 2.0f;
 }
 
-// Detecter les collisions entre joueur et murs
-bool collisionMur(Room *room, Rectangle joueur)
+static bool collisionMur(const Room *room, Rectangle position)
 {
-    // Empecher de sortir des limites de la salle
-    if (joueur.x < 0 || joueur.y < 0 ||
-        joueur.x + joueur.width > room->width * TILE_SIZE ||
-        joueur.y + joueur.height > room->height * TILE_SIZE)
-    {
+    // Bloquer aussi les déplacements qui sortent de la salle.
+    if (position.x < 0 || position.y < 0 ||
+        position.x + position.width > room->width * TILE_SIZE ||
+        position.y + position.height > room->height * TILE_SIZE) {
         return true;
     }
 
-    for (int y = 0; y < room->height; y++)
-    {
-        for (int x = 0; x < room->width; x++)
-        {
-            if (room->map[y][x] == 1)
-            {
+    for (int y = 0; y < room->height; y++) {
+        for (int x = 0; x < room->width; x++) {
+            if (room->map[y][x] == 1) {
                 Rectangle mur = {
-                    x * TILE_SIZE,
-                    y * TILE_SIZE,
-                    TILE_SIZE,
-                    TILE_SIZE
+                    x * TILE_SIZE, y * TILE_SIZE,
+                    TILE_SIZE, TILE_SIZE
                 };
 
-                if (CheckCollisionRecs(joueur, mur))
-                {
+                if (CheckCollisionRecs(position, mur)) {
                     return true;
                 }
             }
@@ -61,18 +65,26 @@ bool collisionMur(Room *room, Rectangle joueur)
     return false;
 }
 
-// Deplacer le joueur uniquement si possible
-void deplacerJoueur(Room *room, Rectangle *joueur,
-                   float dx, float dy)
+static void deplacerJoueur(const Room *room, Rectangle *joueur,
+                           float dx, float dy)
 {
-    Rectangle nouvellePosition = *joueur;
+    // Tester les axes séparément permet de glisser le long d'un mur.
+    if (dx != 0.0f) {
+        Rectangle position = *joueur;
+        position.x += dx;
 
-    nouvellePosition.x += dx;
-    nouvellePosition.y += dy;
+        if (!collisionMur(room, position)) {
+            joueur->x = position.x;
+        }
+    }
 
-    if (!collisionMur(room, nouvellePosition))
-    {
-        *joueur = nouvellePosition;
+    if (dy != 0.0f) {
+        Rectangle position = *joueur;
+        position.y += dy;
+
+        if (!collisionMur(room, position)) {
+            joueur->y = position.y;
+        }
     }
 }
 
@@ -83,127 +95,79 @@ int main(void)
     InitWindow(800, 450, "Rogue Like MMO");
     SetTargetFPS(60);
 
-    bool affiche = true;
+    bool menuVisible = true;
+    bool regardeAGauche = false;
 
-    Room *saveRoom = malloc(sizeof(Room) * 100);
-
-    if (saveRoom == NULL)
-    {
-        CloseWindow();
-        return 1;
-    }
-
-    int taillesaveRoom = 0;
-
-    // Creation de la salle
     Room room;
-    generateRoom(&room, NO_ENTRANCE);
-    room.visible = true;
+    Rectangle joueur = {0, 0, TAILLE_JOUEUR, TAILLE_JOUEUR};
+    nouvelleSalle(&room, &joueur);
 
-    saveRoom[taillesaveRoom] = room;
-    taillesaveRoom++;
+    Texture2D textureJoueur = LoadTexture(IMAGE_JOUEUR);
+    bool textureChargee = IsTextureValid(textureJoueur);
 
-    // Taille du joueur
-    int tailleJoueur = 25 ;//TILE_SIZE >= 10 ? 10 : TILE_SIZE;
-
-    // Position initiale au centre de la salle
-    Rectangle joueur = {
-        (room.width / 2) * TILE_SIZE +
-            (TILE_SIZE - tailleJoueur) / 2,
-        (room.height / 2) * TILE_SIZE +
-            (TILE_SIZE - tailleJoueur) / 2,
-        tailleJoueur,
-        tailleJoueur
-    };
-
-    // Charger la texture une seule fois
-    Texture2D textureJoueur = LoadTexture("blue.png");
-    bool textureValide = IsTextureValid(textureJoueur);
-
-    if (!textureValide)
-    {
-        printf("Impossible de charger blue.png\n");
+    if (!textureChargee) {
+        fprintf(stderr, "Impossible de charger %s depuis %s\n",
+                IMAGE_JOUEUR, GetWorkingDirectory());
     }
 
-    while (!WindowShouldClose())
-    {
-        // Gestion des entrees
-        if (affiche)
-        {
-            if (IsKeyPressed(KEY_ENTER))
-            {
-                affiche = false;
+    while (!WindowShouldClose()) {
+        // Entrées et déplacements
+        if (menuVisible) {
+            if (IsKeyPressed(KEY_ENTER)) {
+                menuVisible = false;
             }
-        }
-        else
-        {
-            // Nouvelle salle
-            if (IsKeyPressed(KEY_R))
-            {
-                generateRoom(&room, NO_ENTRANCE);
-                room.visible = true;
-
-                // Remplacer la salle actuelle
-                saveRoom[0] = room;
-
-                // Replacer le joueur au centre
-                joueur.x = (room.width / 2) * TILE_SIZE +
-                           (TILE_SIZE - tailleJoueur) / 2;
-                joueur.y = (room.height / 2) * TILE_SIZE +
-                           (TILE_SIZE - tailleJoueur) / 2;
+        } else {
+            if (IsKeyPressed(KEY_R)) {
+                nouvelleSalle(&room, &joueur);
             }
 
-            // Deplacements avec verification de collision
-            float vitesse = 200.0f;
-            float dt = GetFrameTime();
+            float dx = 0.0f;
+            float dy = 0.0f;
 
-            if (IsKeyDown(KEY_D)){
-                deplacerJoueur(&room, &joueur, vitesse * dt, 0);
+            if (IsKeyDown(KEY_A)) dx -= 1.0f;
+            if (IsKeyDown(KEY_D)) dx += 1.0f;
+            if (IsKeyDown(KEY_W)) dy -= 1.0f;
+            if (IsKeyDown(KEY_S)) dy += 1.0f;
+
+            if (dx < 0.0f) {
+                regardeAGauche = true;
+            } else if (dx > 0.0f) {
+                regardeAGauche = false;
             }
 
-            if (IsKeyDown(KEY_A)){
-                deplacerJoueur(&room, &joueur, -vitesse * dt, 0);
+            float distance = VITESSE_JOUEUR * GetFrameTime();
+
+            // En diagonale, garder la même vitesse totale.
+            if (dx != 0.0f && dy != 0.0f) {
+                distance *= 0.70710678f;  // 1 / racine de 2
             }
 
-            if (IsKeyDown(KEY_S)){
-                deplacerJoueur(&room, &joueur, 0, vitesse * dt);
-            }
-
-            if (IsKeyDown(KEY_W)){
-                deplacerJoueur(&room, &joueur, 0, -vitesse * dt);
-            }
+            deplacerJoueur(&room, &joueur, dx * distance, dy * distance);
         }
 
-        // Dessin de la frame
+        // Affichage à chaque frame
         BeginDrawing();
-        ClearBackground(BLACK);
 
-        if (affiche)
-        {
-            Menu();
-        }
-        else
-        {
-            sauvegardeRoom(saveRoom, taillesaveRoom);
+        if (menuVisible) {
+            ClearBackground(RAYWHITE);
+            dessinerMenu();
+        } else {
+            ClearBackground(BLACK);
+            drawRoom(&room);
 
-            if (textureValide)
-            {
-                DrawTexturePro(
-                    textureJoueur,
-                    (Rectangle){
-                        0, 0,
-                        textureJoueur.width,
-                        textureJoueur.height
-                    },
-                    joueur,
-                    (Vector2){0, 0},
-                    0.0f,
-                    WHITE
-                );
-            }
-            else
-            {
-                // Joueur bleu si l'image est absente
+            if (textureChargee) {
+                Rectangle source = {
+                    0, 0, textureJoueur.width, textureJoueur.height
+                };
+
+                // Le dessin d'origine regarde vers la droite.
+                if (regardeAGauche) {
+                    source.width = -source.width;
+                }
+
+                DrawTexturePro(textureJoueur, source, joueur,
+                               (Vector2){0, 0}, 0.0f, WHITE);
+            } else {
                 DrawRectangleRec(joueur, BLUE);
             }
         }
@@ -211,11 +175,10 @@ int main(void)
         EndDrawing();
     }
 
-    if (textureValide)
+    if (textureChargee) {
         UnloadTexture(textureJoueur);
+    }
 
-    free(saveRoom);
     CloseWindow();
-
     return 0;
 }
