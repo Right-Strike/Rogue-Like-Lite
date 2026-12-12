@@ -7,7 +7,7 @@
 #include <time.h>
 
 #define IMAGE_JOUEUR   "guerrier.png"
-#define TAILLE_JOUEUR  30.0f    // Largeur et hauteur du joueur en pixels
+#define TAILLE_JOUEUR  25.0f    // Largeur et hauteur du joueur en pixels
 #define VITESSE_JOUEUR 200.0f   // Pixels par seconde
 
 static void dessinerMenu(void)
