@@ -18,7 +18,7 @@ _Static_assert(0 <= MIN_GRANDE_SALLE && MIN_GRANDE_SALLE <= MAX_GRANDE_SALLE,
 #define IMAGE_IMPACT       5     // sixieme pose de l'attaque, lame tendue
 #define DUREE_PAS          0.12f
 #define DUREE_POSE         0.08f
-#define RECHARGE_ATTAQUE   0.30f
+#define RECHARGE_ATTAQUE   0.20f
 
 // Une seule texture pour tout le donjon, meme quand on recommence avec R.
 Texture2D chargerTextureMonstre(void)
@@ -101,6 +101,7 @@ void peuplerSalle(Room *salle)
     float ecart = fmaxf(2 * TILE_SIZE, TAILLE_MONSTRE);
     while (salle->nbMonstres < n && libres > 0) {
         Monster *m = &salle->monstres[salle->nbMonstres++];
+        m->pv = PV_SQUELETTE;
         m->centre = cases[GetRandomValue(0, libres - 1)];
         m->interieur = interieur;
         m->regardeAGauche = GetRandomValue(0, 1) != 0;
@@ -116,6 +117,16 @@ void peuplerSalle(Room *salle)
         }
         libres = restantes;
     }
+}
+
+void blesserMonstre(Monster *m, int degats)
+{
+    if (m->pv <= 0 || degats <= 0) return;
+
+    m->pv -= degats;
+
+    if (m->pv < 0)
+        m->pv = 0;
 }
 
 // Atteindre exactement la cible, meme si le dernier pas est plus court.

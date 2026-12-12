@@ -162,6 +162,54 @@ static void actualiserMonstre(Monster *m, const Room *salle, Player *joueur,
     }
 }
 
+static Rectangle hitboxAttaqueJoueur(const Player *joueur)
+{
+    Rectangle zone;
+
+    zone.width = PORTEE_ATTAQUE;
+    zone.height = HAUTEUR_ATTAQUE;
+
+    zone.y = joueur->rect.y
+           + joueur->rect.height / 2.0f
+           - zone.height / 2.0f;
+
+    if (joueur->regardeAGauche) {
+        zone.x = joueur->rect.x - zone.width;
+    } else {
+        zone.x = joueur->rect.x + joueur->rect.width;
+    }
+
+    return zone;
+}
+
+static void attaqueJoueur(Player *joueur, Room *salle)
+{
+    Rectangle attaque = hitboxAttaqueJoueur(joueur);
+
+    int i = 0;
+
+    while (i < salle->nbMonstres) {
+
+        Monster *m = &salle->monstres[i];
+
+        if (CheckCollisionRecs(attaque, hitboxMonstre(m))) {
+            blesserMonstre(m, DEGATS_JOUEUR);
+        }
+
+        if (m->pv <= 0) {
+
+            // Remplacer le monstre mort par le dernier
+            salle->monstres[i] =
+                salle->monstres[salle->nbMonstres - 1];
+
+            salle->nbMonstres--;
+
+        } else {
+            i++;
+        }
+    }
+}
+
 void updatePersonnages(Player *joueur, Dungeon *donjon, float dt)
 {
     joueur->tempsImpact = fmaxf(0.0f, joueur->tempsImpact - dt);
@@ -169,6 +217,7 @@ void updatePersonnages(Player *joueur, Dungeon *donjon, float dt)
 
     Rectangle depart = joueur->rect;
     updatePlayer(joueur, donjon);
+    bool impact = actualiserAttaqueJoueur(joueur, dt);
     joueur->rect = limiterTrajet(depart, joueur->rect, donjon, NULL);
     Vector2 pieds = centre(joueur->rect);
     updateDungeon(donjon, pieds);
@@ -176,6 +225,12 @@ void updatePersonnages(Player *joueur, Dungeon *donjon, float dt)
     // Reprendre l'adresse APRES updateDungeon, qui peut reallouer le tableau.
     Room *salle = salleDuJoueur(donjon, pieds);
     if (!salle) return;
+
+    // Au moment de l'impact, retirer les squelettes tues avant leur tour.
+    if (impact) {
+        attaqueJoueur(joueur, salle);
+    }
+    
     for (int i = 0; i < salle->nbMonstres && joueur->pv > 0; i++) {
         actualiserMonstre(&salle->monstres[i], salle, joueur, pieds, dt);
     }

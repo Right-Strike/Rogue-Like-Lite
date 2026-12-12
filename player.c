@@ -3,6 +3,13 @@
 #include <math.h>
 #include <stdio.h>
 
+// La planche d'attaque contient trois colonnes et deux lignes.
+#define LARGEUR_POSE 96
+#define HAUTEUR_POSE 64
+#define LIGNE_PIEDS  55
+#define NB_POSES     6
+#define POSE_IMPACT  3   // quatrieme pose, numerotation a partir de 0
+
 void resetPlayer(Player *p)
 {
     p->rect = (Rectangle){ 0, 0, HITBOX_W, HITBOX_H };
@@ -13,6 +20,9 @@ void resetPlayer(Player *p)
     p->timerAnim = 0.0f;
     p->pv = PV_MAX;
     p->tempsImpact = 0.0f;
+    p->enAttaque = false;
+    p->tempsAttaque = 0.0f;
+    p->rechargeAttaque = 0.0f;
 }
 
 void blesserJoueur(Player *p, int degats)
@@ -28,6 +38,13 @@ void initPlayer(Player *p)
     resetPlayer(p);
     p->texture = LoadTexture(IMAGE_JOUEUR);
     p->textureChargee = IsTextureValid(p->texture);
+    p->textureAttaque = LoadTexture(IMAGE_ATTAQUE);
+    if (IsTextureValid(p->textureAttaque)) {
+        SetTextureFilter(p->textureAttaque, TEXTURE_FILTER_POINT);
+    } else {
+        fprintf(stderr, "Impossible de charger %s depuis %s\n",
+                IMAGE_ATTAQUE, GetWorkingDirectory());
+    }
 
     if (p->textureChargee) {
         SetTextureFilter(p->texture, TEXTURE_FILTER_POINT);   // pixels nets
@@ -112,10 +129,9 @@ void updatePlayer(Player *p, const Dungeon *d)
     if (IsKeyDown(KEY_W)) dy -= 1.0f;
     if (IsKeyDown(KEY_S)) dy += 1.0f;
 
-    if (dx < 0.0f) {
-        p->regardeAGauche = true;
-    } else if (dx > 0.0f) {
-        p->regardeAGauche = false;
+    // Garder le meme cote pour le dessin et la zone de degats pendant le coup.
+    if (!p->enAttaque && dx != 0.0f) {
+        p->regardeAGauche = dx < 0.0f;
     }
 
     p->enMouvement = (dx != 0.0f || dy != 0.0f);
@@ -131,6 +147,38 @@ void updatePlayer(Player *p, const Dungeon *d)
     animer(p);
 }
 
+bool actualiserAttaqueJoueur(Player *p, float dt)
+{
+    p->rechargeAttaque = fmaxf(0.0f, p->rechargeAttaque - dt);
+
+    if (p->enAttaque) {
+        float precedent = p->tempsAttaque;
+        p->tempsAttaque += dt;
+        const float impact = POSE_IMPACT * DUREE_POSE_ATTAQUE;
+
+        // Tester le franchissement de l'instant d'impact, meme a faible FPS.
+        if (precedent < impact && p->tempsAttaque >= impact) {
+            if (p->tempsAttaque >= impact + DUREE_POSE_ATTAQUE) {
+                p->tempsAttaque = impact;  // rendre la pose au moins une fois
+            }
+            return true;
+        }
+
+        if (p->tempsAttaque >= NB_POSES * DUREE_POSE_ATTAQUE) {
+            p->enAttaque = false;
+            p->tempsAttaque = 0.0f;
+        }
+    }
+
+    // Une pression pendant la recharge est ignoree. Maintenir Espace ne repete pas le coup.
+    if (!p->enAttaque && p->rechargeAttaque <= 0.000001f && IsKeyPressed(KEY_SPACE)) {
+        p->enAttaque = true;
+        p->tempsAttaque = 0.0f;
+        p->rechargeAttaque = COOLDOWN_ATTAQUE;
+    }
+    return false;
+}
+
 void drawPlayer(const Player *p)
 {
     float piedsX = p->rect.x + p->rect.width / 2.0f;   // milieu des pieds
@@ -142,8 +190,25 @@ void drawPlayer(const Player *p)
                 TAILLE_SPRITE * 0.3f, TAILLE_SPRITE * 0.08f,
                 Fade(BLACK, 0.35f));
 
-    if (p->textureChargee) {
-        // Image de l'animation a prendre dans la planche
+    if (p->enAttaque && IsTextureValid(p->textureAttaque)) {
+        int pose = (int)(p->tempsAttaque / DUREE_POSE_ATTAQUE);
+        if (pose >= NB_POSES) pose = NB_POSES - 1;
+        Rectangle source = {
+            (pose % 3) * LARGEUR_POSE, (pose / 3) * HAUTEUR_POSE,
+            LARGEUR_POSE, HAUTEUR_POSE
+        };
+        if (p->regardeAGauche) source.width = -source.width;
+
+        // Garder les pieds au sol et laisser de la place a la lame des deux cotes.
+        float echelle = TAILLE_SPRITE / FRAME_SIZE;
+        Rectangle dest = {
+            piedsX - LARGEUR_POSE * echelle / 2.0f,
+            piedsY - LIGNE_PIEDS * echelle,
+            LARGEUR_POSE * echelle, HAUTEUR_POSE * echelle
+        };
+        DrawTexturePro(p->textureAttaque, source, dest, (Vector2){0, 0}, 0.0f, teinte);
+    } else if (p->textureChargee) {
+        // Image de l'animation de marche
         Rectangle source = {
             (float)(p->frame * FRAME_SIZE), 0, FRAME_SIZE, FRAME_SIZE
         };
@@ -168,6 +233,10 @@ void drawPlayer(const Player *p)
 
 void unloadPlayer(Player *p)
 {
+    if (IsTextureValid(p->textureAttaque)) {
+        UnloadTexture(p->textureAttaque);
+        p->textureAttaque = (Texture2D){0};
+    }
     if (p->textureChargee) {
         UnloadTexture(p->texture);
         p->textureChargee = false;
@@ -180,3 +249,4 @@ Vector2 playerCenter(const Player *p)
     return (Vector2){ p->rect.x + p->rect.width / 2.0f,
                       p->rect.y + p->rect.height - TAILLE_SPRITE / 2.0f };
 }
+
