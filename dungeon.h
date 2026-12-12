@@ -44,6 +44,10 @@ typedef struct {
     bool exits[4];           // sortie dans chaque direction (UP, DOWN, LEFT, RIGHT)
     bool visible;            // la salle a deja ete visitee
 
+    // La salle possede ses squelettes. Une salle vide a un pointeur NULL.
+    struct Monster *monstres;
+    int nbMonstres;
+
     // Tuiles de TOUTE la case (salle + bouts de passages qui la traversent)
     unsigned char tiles[CELL_H][CELL_W];
     unsigned char variant[CELL_H][CELL_W];   // texture de mur (0, 1 ou 2)
@@ -75,6 +79,7 @@ void freeDungeon(Dungeon *d);                         // libere la memoire
 void updateDungeon(Dungeon *d, Vector2 position);     // cree les salles autour du joueur
 void drawDungeon(const Dungeon *d, const DungeonTextures *tex, Camera2D camera);
 
+int findRoom(const Dungeon *d, int gx, int gy);  // indice de la case, ou -1
 bool isSolid(const Dungeon *d, int tileX, int tileY);
 Vector2 roomCenter(const Room *room);
 

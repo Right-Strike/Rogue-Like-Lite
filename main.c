@@ -1,15 +1,14 @@
 #include "raylib.h"
 #include "dungeon.h"
+#include "monster.h"
 #include "player.h"
+#include "collision.h"
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <time.h>
 
-
-#define IMAGE_JOUEUR   "guerrier.png"
-#define TAILLE_JOUEUR  25.0f    // Largeur et hauteur du joueur en pixels
-#define VITESSE_JOUEUR 200.0f   // Pixels par seconde
 
 // Le monde (les salles sont creees au fur et a mesure)
 static Dungeon dungeon;
@@ -29,11 +28,89 @@ static void dessinerMenu(void)
              centreY + 15, 18, DARKGRAY);
 }
 
-static void nouveauDonjon(Dungeon *d, Player *joueur)
+static void dessinerVie(const Player *joueur)
+{
+    int largeur = GetScreenWidth() - 48;
+    if (largeur > 320) largeur = 320;
+    if (largeur < 1) return;
+    int x = (GetScreenWidth() - largeur) / 2;
+    int y = GetScreenHeight() - 54;
+    int hauteur = 26;
+    int remplissage = largeur * joueur->pv / PV_MAX;
+    Color contour = {27, 16, 36, 255};
+    Color bord = joueur->tempsImpact > 0.0f ? RED : (Color){222, 174, 98, 255};
+
+    // Cadre a coins en escalier, fixe a l'ecran.
+    DrawRectangle(x - 6, y - 4, largeur + 12, hauteur + 8, contour);
+    DrawRectangle(x - 4, y - 6, largeur + 8, hauteur + 12, contour);
+    DrawRectangle(x - 4, y - 2, largeur + 8, hauteur + 4, bord);
+    DrawRectangle(x - 2, y - 4, largeur + 4, hauteur + 8, bord);
+    DrawRectangle(x - 2, y - 2, largeur + 4, hauteur + 4, contour);
+    DrawRectangle(x, y, largeur, hauteur, (Color){66, 39, 55, 255});
+
+    if (remplissage > 0) {
+        DrawRectangle(x, y, remplissage, hauteur, (Color){20, 120, 74, 255});
+        DrawRectangle(x, y, remplissage, hauteur - 5, (Color){35, 185, 90, 255});
+        DrawRectangle(x, y, remplissage, 3, (Color){125, 232, 123, 255});
+    }
+
+    const char *texte = TextFormat("%d / %d PV", joueur->pv, PV_MAX);
+    int texteX = (GetScreenWidth() - MeasureText(texte, 20)) / 2;
+    DrawText(texte, texteX + 1, y + 5, 20, contour);
+    DrawText(texte, texteX, y + 3, 20, WHITE);
+}
+
+static void dessinerFinDePartie(void)
+{
+    int cx = GetScreenWidth() / 2;
+    int cy = GetScreenHeight() / 2;
+    const char *titre = "Fin de partie";
+    const char *relancer = "R pour recommencer";
+    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, 0.72f));
+    DrawText(titre, cx - MeasureText(titre, 40) / 2, cy - 44, 40, RAYWHITE);
+    DrawText(relancer, cx - MeasureText(relancer, 20) / 2, cy + 14, 20, GOLD);
+}
+
+// Les memes limites que la camera du donjon, avec une marge pour le dessin.
+static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
+                                Texture2D texture, Camera2D camera)
+{
+    Vector2 haut = GetScreenToWorld2D((Vector2){0, 0}, camera);
+    Vector2 bas = GetScreenToWorld2D((Vector2){GetScreenWidth(), GetScreenHeight()}, camera);
+    int gxMin = (int)floorf((haut.x - TILE_SIZE) / (CELL_W * TILE_SIZE));
+    int gyMin = (int)floorf((haut.y - TILE_SIZE) / (CELL_H * TILE_SIZE));
+    int gxMax = (int)floorf((bas.x + TILE_SIZE) / (CELL_W * TILE_SIZE));
+    int gyMax = (int)floorf((bas.y + TILE_SIZE) / (CELL_H * TILE_SIZE));
+    float piedsY = joueur->rect.y + joueur->rect.height;
+
+    // Dessiner les monstres derriere le joueur, le joueur, puis ceux devant.
+    for (int passe = 0; passe < 2; passe++) {
+        if (passe == 1) drawPlayer(joueur);
+        for (int gy = gyMin; gy <= gyMax; gy++) {
+            for (int gx = gxMin; gx <= gxMax; gx++) {
+                int index = findRoom(d, gx, gy);
+                if (index < 0) continue;
+                const Room *salle = &d->rooms[index];
+                for (int i = 0; i < salle->nbMonstres; i++) {
+                    const Monster *m = &salle->monstres[i];
+                    bool devant = m->etat == MONSTRE_ATTAQUE ||
+                                  m->centre.y + TAILLE_MONSTRE / 2.0f > piedsY;
+                    if (devant == (passe == 1)) drawMonster(m, texture);
+                }
+            }
+        }
+    }
+}
+
+static bool nouveauDonjon(Dungeon *d, Player *joueur)
 {
     freeDungeon(d);                            // oublie l'ancien monde (s'il y en a un)
     initDungeon(d);
+    if (d->nbRooms == 0) return false;
+
+    resetPlayer(joueur);
     placePlayerInRoom(joueur, &d->rooms[0]);   // salle 0 = salle de depart
+    return true;
 }
 
 int main(void)
@@ -48,14 +125,15 @@ int main(void)
 
     Player joueur;
     initPlayer(&joueur);
-    nouveauDonjon(&dungeon, &joueur);
+    Texture2D textureSquelette = chargerTextureMonstre();
+    bool donjonPret = nouveauDonjon(&dungeon, &joueur);
 
     Camera2D camera = {0};
     camera.zoom = 1.5f;   // 1.0 = taille normale, plus grand = plus zoome
 
     DungeonTextures texDonjon = loadDungeonTextures();
 
-    while (!WindowShouldClose()) {
+    while (donjonPret && !WindowShouldClose()) {
         // ---- Mise a jour ----
         if (menuVisible) {
             if (IsKeyPressed(KEY_ENTER)) {
@@ -63,19 +141,15 @@ int main(void)
             }
         } else {
             if (IsKeyPressed(KEY_R)) {
-                nouveauDonjon(&dungeon, &joueur);
+                donjonPret = nouveauDonjon(&dungeon, &joueur);
+                if (!donjonPret) break;
             }
 
             if (IsKeyPressed(KEY_F11)) {
                 ToggleBorderlessWindowed();
             }
 
-            updatePlayer(&joueur, &dungeon);
-
-            // Cree les salles voisines de celle ou se trouvent les pieds du joueur
-            Vector2 pieds = { joueur.rect.x + joueur.rect.width / 2.0f,
-                              joueur.rect.y + joueur.rect.height / 2.0f };
-            updateDungeon(&dungeon, pieds);
+            updatePersonnages(&joueur, &dungeon, GetFrameTime());
         }
 
         // La camera suit le joueur et le garde au centre de l'ecran
@@ -94,19 +168,21 @@ int main(void)
 
             BeginMode2D(camera);
                 drawDungeon(&dungeon, &texDonjon, camera);
-                drawPlayer(&joueur);
+                dessinerPersonnages(&dungeon, &joueur, textureSquelette, camera);
             EndMode2D();
 
-            // Ici, plus tard : le HUD (PV, etc.), dessine sans la camera
+            if (joueur.pv == 0) dessinerFinDePartie();
+            dessinerVie(&joueur);
         }
 
         EndDrawing();
     }
 
+    if (IsTextureValid(textureSquelette)) UnloadTexture(textureSquelette);
     unloadPlayer(&joueur);
     unloadDungeonTextures(&texDonjon);
     freeDungeon(&dungeon);
 
     CloseWindow();
-    return 0;
+    return donjonPret ? EXIT_SUCCESS : EXIT_FAILURE;
 }

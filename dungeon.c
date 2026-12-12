@@ -1,4 +1,5 @@
 #include "dungeon.h"
+#include "monster.h"
 #include "raylib.h"
 #include <math.h>
 #include <stdio.h>
@@ -39,7 +40,7 @@ static unsigned int hashCell(int gx, int gy)
 }
 
 // Numero de la salle dans la case (gx, gy), ou -1 s'il n'y en a pas
-static int findRoom(const Dungeon *d, int gx, int gy)
+int findRoom(const Dungeon *d, int gx, int gy)
 {
     if (d->tableSize == 0) return -1;
 
@@ -268,6 +269,11 @@ static int createRoom(Dungeon *d, int gx, int gy, bool depart)
         }
     }
 
+    // Une seule fois, quand le sol, les murs et les passages sont prets.
+    r->monstres = NULL;
+    r->nbMonstres = 0;
+    if (!depart) peuplerSalle(r);
+
     return index;
 }
 
@@ -308,6 +314,7 @@ void initDungeon(Dungeon *d)
 
 void freeDungeon(Dungeon *d)
 {
+    for (int i = 0; i < d->nbRooms; i++) free(d->rooms[i].monstres);
     free(d->rooms);
     free(d->table);
     d->rooms = NULL;
