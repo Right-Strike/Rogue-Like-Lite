@@ -3,7 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 
-void initPlayer(Player *p)
+void resetPlayer(Player *p)
 {
     p->rect = (Rectangle){ 0, 0, HITBOX_W, HITBOX_H };
     p->regardeAGauche = false;
@@ -11,7 +11,21 @@ void initPlayer(Player *p)
     p->enMouvement = false;
     p->frame = 0;
     p->timerAnim = 0.0f;
+    p->pv = PV_MAX;
+    p->tempsImpact = 0.0f;
+}
 
+void blesserJoueur(Player *p, int degats)
+{
+    if (p->pv <= 0 || degats <= 0) return;
+    p->pv -= degats;
+    if (p->pv < 0) p->pv = 0;
+    p->tempsImpact = 0.16f;
+}
+
+void initPlayer(Player *p)
+{
+    resetPlayer(p);
     p->texture = LoadTexture(IMAGE_JOUEUR);
     p->textureChargee = IsTextureValid(p->texture);
 
@@ -121,6 +135,7 @@ void drawPlayer(const Player *p)
 {
     float piedsX = p->rect.x + p->rect.width / 2.0f;   // milieu des pieds
     float piedsY = p->rect.y + p->rect.height;         // bas des pieds
+    Color teinte = p->tempsImpact > 0.0f ? (Color){255, 104, 104, 255} : WHITE;
 
     // Ombre sous les pieds (donne l'impression de relief)
     DrawEllipse((int)piedsX, (int)piedsY,
@@ -145,9 +160,9 @@ void drawPlayer(const Player *p)
             TAILLE_SPRITE, TAILLE_SPRITE
         };
 
-        DrawTexturePro(p->texture, source, dest, (Vector2){ 0, 0 }, 0.0f, WHITE);
+        DrawTexturePro(p->texture, source, dest, (Vector2){ 0, 0 }, 0.0f, teinte);
     } else {
-        DrawRectangleRec(p->rect, BLUE);
+        DrawRectangleRec(p->rect, p->tempsImpact > 0.0f ? RED : BLUE);
     }
 }
 

@@ -21,6 +21,7 @@
 #define HITBOX_H        16.0f
 
 #define VITESSE_JOUEUR  200.0f   // pixels par seconde
+#define PV_MAX          100
 
 typedef struct {
     Rectangle rect;          // hitbox (pieds), en pixels dans le monde
@@ -34,10 +35,13 @@ typedef struct {
     int frame;               // image affichee (0 a NB_FRAMES - 1)
     float timerAnim;
 
-    // Plus tard : int pv, pvMax, attaque, defense, ...
+    int pv;
+    float tempsImpact;       // bref flash a la reception d'un coup
 } Player;
 
 void initPlayer(Player *p);                          // charge l'image
+void resetPlayer(Player *p);                         // nouvelle partie
+void blesserJoueur(Player *p, int degats);
 void placePlayerInRoom(Player *p, const Room *room); // met le joueur au centre d'une salle
 void updatePlayer(Player *p, const Dungeon *d);      // clavier + deplacement + animation
 void drawPlayer(const Player *p);                    // a appeler entre BeginMode2D/EndMode2D
