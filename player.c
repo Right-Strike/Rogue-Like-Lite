@@ -5,13 +5,19 @@
 
 void initPlayer(Player *p)
 {
-    p->rect = (Rectangle){ 0, 0, TAILLE_JOUEUR, TAILLE_JOUEUR };
+    p->rect = (Rectangle){ 0, 0, HITBOX_W, HITBOX_H };
     p->regardeAGauche = false;
+
+    p->enMouvement = false;
+    p->frame = 0;
+    p->timerAnim = 0.0f;
 
     p->texture = LoadTexture(IMAGE_JOUEUR);
     p->textureChargee = IsTextureValid(p->texture);
 
-    if (!p->textureChargee) {
+    if (p->textureChargee) {
+        SetTextureFilter(p->texture, TEXTURE_FILTER_POINT);   // pixels nets
+    } else {
         fprintf(stderr, "Impossible de charger %s depuis %s\n",
                 IMAGE_JOUEUR, GetWorkingDirectory());
     }
@@ -66,6 +72,21 @@ static void deplacer(Player *p, const Dungeon *d, float dx, float dy)
     }
 }
 
+// Fait avancer l'animation de marche, ou revient a l'image de repos
+static void animer(Player *p)
+{
+    if (p->enMouvement) {
+        p->timerAnim += GetFrameTime();
+        if (p->timerAnim >= DUREE_FRAME) {
+            p->timerAnim -= DUREE_FRAME;
+            p->frame = (p->frame + 1) % NB_FRAMES;
+        }
+    } else {
+        p->frame = 0;
+        p->timerAnim = 0.0f;
+    }
+}
+
 void updatePlayer(Player *p, const Dungeon *d)
 {
     float dx = 0.0f;
@@ -83,6 +104,8 @@ void updatePlayer(Player *p, const Dungeon *d)
         p->regardeAGauche = false;
     }
 
+    p->enMouvement = (dx != 0.0f || dy != 0.0f);
+
     float distance = VITESSE_JOUEUR * GetFrameTime();
 
     // En diagonale, garder la meme vitesse totale.
@@ -91,19 +114,23 @@ void updatePlayer(Player *p, const Dungeon *d)
     }
 
     deplacer(p, d, dx * distance, dy * distance);
+    animer(p);
 }
 
 void drawPlayer(const Player *p)
 {
+    float piedsX = p->rect.x + p->rect.width / 2.0f;   // milieu des pieds
+    float piedsY = p->rect.y + p->rect.height;         // bas des pieds
+
     // Ombre sous les pieds (donne l'impression de relief)
-    DrawEllipse((int)(p->rect.x + p->rect.width / 2.0f),
-                (int)(p->rect.y + p->rect.height),
-                p->rect.width * 0.45f, p->rect.height * 0.15f,
+    DrawEllipse((int)piedsX, (int)piedsY,
+                TAILLE_SPRITE * 0.3f, TAILLE_SPRITE * 0.08f,
                 Fade(BLACK, 0.35f));
 
     if (p->textureChargee) {
+        // Image de l'animation a prendre dans la planche
         Rectangle source = {
-            0, 0, (float)p->texture.width, (float)p->texture.height
+            (float)(p->frame * FRAME_SIZE), 0, FRAME_SIZE, FRAME_SIZE
         };
 
         // Le dessin d'origine regarde vers la droite.
@@ -111,8 +138,14 @@ void drawPlayer(const Player *p)
             source.width = -source.width;
         }
 
-        DrawTexturePro(p->texture, source, p->rect,
-                       (Vector2){ 0, 0 }, 0.0f, WHITE);
+        // Le chevalier est dessine centre sur la hitbox, les pieds en bas
+        Rectangle dest = {
+            piedsX - TAILLE_SPRITE / 2.0f,
+            piedsY - TAILLE_SPRITE,
+            TAILLE_SPRITE, TAILLE_SPRITE
+        };
+
+        DrawTexturePro(p->texture, source, dest, (Vector2){ 0, 0 }, 0.0f, WHITE);
     } else {
         DrawRectangleRec(p->rect, BLUE);
     }
@@ -128,6 +161,7 @@ void unloadPlayer(Player *p)
 
 Vector2 playerCenter(const Player *p)
 {
+    // Centre du dessin (et pas seulement des pieds) pour la camera
     return (Vector2){ p->rect.x + p->rect.width / 2.0f,
-                      p->rect.y + p->rect.height / 2.0f };
+                      p->rect.y + p->rect.height - TAILLE_SPRITE / 2.0f };
 }

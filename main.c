@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <time.h>
 
-// La carte est grande : on la met en "static" pour ne pas remplir la pile
+// Le monde (les salles sont creees au fur et a mesure)
 static Dungeon dungeon;
 
 static void dessinerMenu(void)
@@ -26,7 +26,8 @@ static void dessinerMenu(void)
 
 static void nouveauDonjon(Dungeon *d, Player *joueur)
 {
-    generateDungeon(d, NB_ROOMS);
+    freeDungeon(d);                            // oublie l'ancien monde (s'il y en a un)
+    initDungeon(d);
     placePlayerInRoom(joueur, &d->rooms[0]);   // salle 0 = salle de depart
 }
 
@@ -65,6 +66,11 @@ int main(void)
             }
 
             updatePlayer(&joueur, &dungeon);
+
+            // Cree les salles voisines de celle ou se trouvent les pieds du joueur
+            Vector2 pieds = { joueur.rect.x + joueur.rect.width / 2.0f,
+                              joueur.rect.y + joueur.rect.height / 2.0f };
+            updateDungeon(&dungeon, pieds);
         }
 
         // La camera suit le joueur et le garde au centre de l'ecran
@@ -94,6 +100,7 @@ int main(void)
 
     unloadPlayer(&joueur);
     unloadDungeonTextures(&texDonjon);
+    freeDungeon(&dungeon);
 
     CloseWindow();
     return 0;
