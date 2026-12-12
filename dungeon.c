@@ -1,120 +1,445 @@
-
 #include "dungeon.h"
 #include "raylib.h"
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-// Génération d'une salle aléatoire
-void generateRoom(Room *room, int entrance)
+// Deplacement dans la grille pour chaque direction (UP, DOWN, LEFT, RIGHT)
+static const int DIR_X[4] = { 0, 0, -1, 1 };
+static const int DIR_Y[4] = { -1, 1, 0, 0 };
+
+static int oppositeDirection(int dir)
 {
-    // 1. Dimensions aléatoires
-    room->width = 12 + rand() % 14;
-    room->height = 8 + rand() % 13;
-
-    // 2. Initialisation des portes
-    for (int i = 0; i < 4; i++)
-    {
-        room->doors[i] = 0;
+    switch (dir) {
+        case UP:    return DOWN;
+        case DOWN:  return UP;
+        case LEFT:  return RIGHT;
+        default:    return LEFT;
     }
-
-    // 3. Nombre de portes aléatoire (entre 1 et 4)
-    int nbDoors = 1 + rand() % 4;
-
-    // 4. Ajouter la porte d'entrée si nécessaire
-    if (entrance != NO_ENTRANCE)
-    {
-        room->doors[entrance] = 1;
-        nbDoors--;
-    }
-
-    // 5. Ajouter les autres portes
-    while (nbDoors > 0)
-    {
-        int direction = rand() % 4;
-
-        if (room->doors[direction] == 0)
-        {
-            room->doors[direction] = 1;
-            nbDoors--;
-        }
-    }
-
-    // 6. Génération des murs et du sol
-    for (int y = 0; y < MAX_HEIGHT; y++)
-    {
-        for (int x = 0; x < MAX_WIDTH; x++)
-        {
-            if (x < room->width && y < room->height)
-            {
-                if (x == 0 || x == room->width - 1 ||
-                    y == 0 || y == room->height - 1)
-                {
-                    room->map[y][x] = 1; // Mur
-                }
-                else
-                {
-                    room->map[y][x] = 0; // Sol
-                }
-            }
-            else
-            {
-                room->map[y][x] = 1;
-            }
-        }
-    }
-
-    // 7. Positionnement des portes
-    int centerX = room->width / 2;
-    int centerY = room->height / 2;
-
-    if (room->doors[UP])
-        room->map[0][centerX] = 2;
-
-    if (room->doors[DOWN])
-        room->map[room->height - 1][centerX] = 2;
-
-    if (room->doors[LEFT])
-        room->map[centerY][0] = 2;
-
-    if (room->doors[RIGHT])
-        room->map[centerY][room->width - 1] = 2;
 }
 
-
-// Affichage de la salle avec Raylib
-void drawRoom(Room *room)
+// Division "vers le bas", correcte aussi pour les nombres negatifs
+// (en C, -1 / 27 donne 0, alors qu'on veut -1)
+static int floorDiv(int a, int b)
 {
-    for (int y = 0; y < room->height; y++)
-    {
-        for (int x = 0; x < room->width; x++)
-        {
-            Color color;
+    return (a >= 0) ? a / b : -((-a + b - 1) / b);
+}
 
-            switch (room->map[y][x])
-            {
-                case 0:
-                    color = BEIGE;
-                    break;
+// ---------------------------------------------------------------------------
+//  Recherche des salles
+// ---------------------------------------------------------------------------
 
-                case 1:
-                    color = DARKGRAY;
-                    break;
+// Transforme une position (gx, gy) en un nombre qui sert de place de depart
+// dans la table de hachage
+static unsigned int hashCell(int gx, int gy)
+{
+    unsigned int h = (unsigned int)gx * 73856093u ^ (unsigned int)gy * 19349663u;
+    return h ^ (h >> 16);
+}
 
-                case 2:
-                    color = BROWN;
-                    break;
+// Numero de la salle dans la case (gx, gy), ou -1 s'il n'y en a pas
+static int findRoom(const Dungeon *d, int gx, int gy)
+{
+    if (d->tableSize == 0) return -1;
 
-                default:
-                    color = BLACK;
-                    break;
+    unsigned int masque = (unsigned int)d->tableSize - 1;
+    unsigned int pos = hashCell(gx, gy) & masque;
+
+    // On avance jusqu'a trouver la salle ou une place libre
+    while (d->table[pos] != -1) {
+        const Room *r = &d->rooms[d->table[pos]];
+        if (r->gx == gx && r->gy == gy) return d->table[pos];
+        pos = (pos + 1) & masque;
+    }
+    return -1;
+}
+
+// Range la salle 'index' dans la table de hachage
+static void tableInsert(Dungeon *d, int index)
+{
+    unsigned int masque = (unsigned int)d->tableSize - 1;
+    unsigned int pos = hashCell(d->rooms[index].gx, d->rooms[index].gy) & masque;
+
+    while (d->table[pos] != -1) pos = (pos + 1) & masque;
+    d->table[pos] = index;
+}
+
+// Agrandit la table quand elle est a moitie pleine (sinon elle devient lente)
+static bool tableGrow(Dungeon *d)
+{
+    int nouvelleTaille = (d->tableSize == 0) ? 64 : d->tableSize * 2;
+    int *nouvelle = malloc(nouvelleTaille * sizeof(int));
+    if (nouvelle == NULL) return false;
+
+    for (int i = 0; i < nouvelleTaille; i++) nouvelle[i] = -1;
+
+    free(d->table);
+    d->table = nouvelle;
+    d->tableSize = nouvelleTaille;
+
+    for (int i = 0; i < d->nbRooms; i++) tableInsert(d, i);   // on re-range tout
+    return true;
+}
+
+// Type de la tuile (tileX, tileY) du monde, TILE_EMPTY si aucune salle
+static int tileAt(const Dungeon *d, int tileX, int tileY)
+{
+    int gx = floorDiv(tileX, CELL_W);
+    int gy = floorDiv(tileY, CELL_H);
+    int i = findRoom(d, gx, gy);
+    if (i < 0) return TILE_EMPTY;
+
+    return d->rooms[i].tiles[tileY - gy * CELL_H][tileX - gx * CELL_W];
+}
+
+static int variantAt(const Dungeon *d, int tileX, int tileY)
+{
+    int gx = floorDiv(tileX, CELL_W);
+    int gy = floorDiv(tileY, CELL_H);
+    int i = findRoom(d, gx, gy);
+    if (i < 0) return 0;
+
+    return d->rooms[i].variant[tileY - gy * CELL_H][tileX - gx * CELL_W];
+}
+
+// Change une tuile du monde (seulement si sa case contient une salle).
+// Un mur recoit une texture au hasard (70 % / 15 % / 15 %).
+static void setTile(Dungeon *d, int tileX, int tileY, int type)
+{
+    int gx = floorDiv(tileX, CELL_W);
+    int gy = floorDiv(tileY, CELL_H);
+    int i = findRoom(d, gx, gy);
+    if (i < 0) return;
+
+    int lx = tileX - gx * CELL_W;
+    int ly = tileY - gy * CELL_H;
+    Room *r = &d->rooms[i];
+
+    r->tiles[ly][lx] = (unsigned char)type;
+    r->variant[ly][lx] = 0;
+
+    if (type == TILE_WALL) {
+        int alea = rand() % 100;
+        if (alea < 70)      r->variant[ly][lx] = 0;
+        else if (alea < 85) r->variant[ly][lx] = 1;
+        else                r->variant[ly][lx] = 2;
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  Passages entre deux salles voisines
+// ---------------------------------------------------------------------------
+
+// Passage horizontal de 3 cases de haut, de la salle de gauche a celle de droite
+static void carvePassageH(Dungeon *d, int gauche, int droite)
+{
+    const Room *g = &d->rooms[gauche];
+    const Room *dr = &d->rooms[droite];
+
+    int cy = g->gy * CELL_H + CELL_H / 2;   // ligne du milieu commune
+    int x0 = g->x + g->width - 1;           // mur droit de la salle de gauche
+    int x1 = dr->x;                         // mur gauche de la salle de droite
+
+    for (int x = x0; x <= x1; x++) {
+        for (int k = -1; k <= 1; k++) setTile(d, x, cy + k, TILE_FLOOR);
+        if (tileAt(d, x, cy - 2) != TILE_FLOOR) setTile(d, x, cy - 2, TILE_WALL);
+        if (tileAt(d, x, cy + 2) != TILE_FLOOR) setTile(d, x, cy + 2, TILE_WALL);
+    }
+}
+
+// Passage vertical de 3 cases de large, de la salle du haut a celle du bas
+static void carvePassageV(Dungeon *d, int haut, int bas)
+{
+    const Room *h = &d->rooms[haut];
+    const Room *b = &d->rooms[bas];
+
+    int cx = h->gx * CELL_W + CELL_W / 2;   // colonne du milieu commune
+    int y0 = h->y + h->height - 1;          // mur du bas de la salle du haut
+    int y1 = b->y;                          // mur du haut de la salle du bas
+
+    for (int y = y0; y <= y1; y++) {
+        for (int k = -1; k <= 1; k++) setTile(d, cx + k, y, TILE_FLOOR);
+        if (tileAt(d, cx - 2, y) != TILE_FLOOR) setTile(d, cx - 2, y, TILE_WALL);
+        if (tileAt(d, cx + 2, y) != TILE_FLOOR) setTile(d, cx + 2, y, TILE_WALL);
+    }
+}
+
+// Relie la salle a a sa voisine b, qui est dans la direction dir
+static void carvePassage(Dungeon *d, int a, int b, int dir)
+{
+    switch (dir) {
+        case RIGHT: carvePassageH(d, a, b); break;
+        case LEFT:  carvePassageH(d, b, a); break;
+        case DOWN:  carvePassageV(d, a, b); break;
+        case UP:    carvePassageV(d, b, a); break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+//  Creation des salles
+// ---------------------------------------------------------------------------
+
+// Cree la salle de la case (gx, gy) et renvoie son numero
+static int createRoom(Dungeon *d, int gx, int gy, bool depart)
+{
+    // Agrandir le tableau si besoin
+    if (d->nbRooms == d->capacity) {
+        int nouvelleCapacite = (d->capacity == 0) ? 16 : d->capacity * 2;
+        Room *nouveau = realloc(d->rooms, nouvelleCapacite * sizeof(Room));
+        if (nouveau == NULL) {
+            fprintf(stderr, "Plus assez de memoire pour une nouvelle salle\n");
+            return -1;
+        }
+        d->rooms = nouveau;
+        d->capacity = nouvelleCapacite;
+    }
+
+    // Agrandir la table de hachage si elle est a moitie pleine
+    if ((d->nbRooms + 1) * 2 > d->tableSize) {
+        if (!tableGrow(d)) {
+            fprintf(stderr, "Plus assez de memoire pour une nouvelle salle\n");
+            return -1;
+        }
+    }
+
+    int index = d->nbRooms;
+    Room *r = &d->rooms[index];
+
+    r->gx = gx;
+    r->gy = gy;
+    r->width  = ROOM_MIN_W + rand() % (ROOM_MAX_W - ROOM_MIN_W + 1);
+    r->height = ROOM_MIN_H + rand() % (ROOM_MAX_H - ROOM_MIN_H + 1);
+    r->x = gx * CELL_W + (CELL_W - r->width) / 2;    // salle centree dans sa case
+    r->y = gy * CELL_H + (CELL_H - r->height) / 2;
+    r->visible = false;
+    memset(r->tiles, TILE_EMPTY, sizeof r->tiles);
+    memset(r->variant, 0, sizeof r->variant);
+
+    // ---- Choix des sorties ----
+    if (depart) {
+        // La salle de depart n'a qu'un seul chemin possible
+        for (int dir = 0; dir < 4; dir++) r->exits[dir] = false;
+        r->exits[rand() % 4] = true;
+    } else {
+        int libres[4];
+        int nbLibres = 0;
+        bool sortieVersInconnu = false;
+
+        for (int dir = 0; dir < 4; dir++) {
+            int voisine = findRoom(d, gx + DIR_X[dir], gy + DIR_Y[dir]);
+
+            if (voisine >= 0) {
+                // La voisine existe deja : on respecte son choix
+                r->exits[dir] = d->rooms[voisine].exits[oppositeDirection(dir)];
+            } else {
+                // Case encore vide : sortie au hasard
+                libres[nbLibres++] = dir;
+                r->exits[dir] = (rand() % 100 < CHANCE_SORTIE);
+                if (r->exits[dir]) sortieVersInconnu = true;
             }
+        }
 
-            DrawRectangle(
-                x * TILE_SIZE,
-                y * TILE_SIZE,
-                TILE_SIZE,
-                TILE_SIZE,
-                color
-            );
+        // Au moins une sortie vers l'inconnu, pour que le monde continue
+        if (!sortieVersInconnu && nbLibres > 0) {
+            r->exits[libres[rand() % nbLibres]] = true;
+        }
+    }
+
+    d->nbRooms++;
+    tableInsert(d, index);
+
+    // ---- Dessiner la salle dans ses tuiles : murs sur le bord, sol dedans ----
+    for (int y = r->y; y < r->y + r->height; y++) {
+        for (int x = r->x; x < r->x + r->width; x++) {
+            bool bord = (x == r->x || x == r->x + r->width - 1 ||
+                         y == r->y || y == r->y + r->height - 1);
+            setTile(d, x, y, bord ? TILE_WALL : TILE_FLOOR);
+        }
+    }
+
+    // ---- Creuser les passages vers les voisines qui existent deja ----
+    for (int dir = 0; dir < 4; dir++) {
+        if (!d->rooms[index].exits[dir]) continue;
+
+        int voisine = findRoom(d, gx + DIR_X[dir], gy + DIR_Y[dir]);
+        if (voisine >= 0) {
+            carvePassage(d, index, voisine, dir);
+        }
+    }
+
+    return index;
+}
+
+// Cree les salles qui manquent derriere les sorties de la salle 'index'
+static void ensureNeighbors(Dungeon *d, int index)
+{
+    // On recopie la position et les sorties : createRoom peut deplacer
+    // le tableau en memoire (realloc), donc on ne garde pas de pointeur.
+    int gx = d->rooms[index].gx;
+    int gy = d->rooms[index].gy;
+    bool exits[4];
+    for (int dir = 0; dir < 4; dir++) exits[dir] = d->rooms[index].exits[dir];
+
+    for (int dir = 0; dir < 4; dir++) {
+        if (!exits[dir]) continue;
+
+        int nx = gx + DIR_X[dir];
+        int ny = gy + DIR_Y[dir];
+        if (findRoom(d, nx, ny) < 0) {
+            createRoom(d, nx, ny, false);
+        }
+    }
+}
+
+void initDungeon(Dungeon *d)
+{
+    d->rooms = NULL;
+    d->nbRooms = 0;
+    d->capacity = 0;
+    d->table = NULL;
+    d->tableSize = 0;
+
+    int depart = createRoom(d, 0, 0, true);
+    if (depart < 0) return;
+    d->rooms[depart].visible = true;
+    ensureNeighbors(d, depart);
+}
+
+void freeDungeon(Dungeon *d)
+{
+    free(d->rooms);
+    free(d->table);
+    d->rooms = NULL;
+    d->table = NULL;
+    d->nbRooms = 0;
+    d->capacity = 0;
+    d->tableSize = 0;
+}
+
+// A appeler a chaque image avec la position du joueur (en pixels)
+void updateDungeon(Dungeon *d, Vector2 position)
+{
+    int tileX = (int)floorf(position.x / TILE_SIZE);
+    int tileY = (int)floorf(position.y / TILE_SIZE);
+
+    int index = findRoom(d, floorDiv(tileX, CELL_W), floorDiv(tileY, CELL_H));
+    if (index < 0) return;
+
+    d->rooms[index].visible = true;
+    ensureNeighbors(d, index);   // les salles d'a cote existent avant qu'on les voie
+}
+
+// ---------------------------------------------------------------------------
+//  Collisions et utilitaires
+// ---------------------------------------------------------------------------
+
+// Vrai si le joueur ne peut pas marcher sur cette tuile
+bool isSolid(const Dungeon *d, int tileX, int tileY)
+{
+    return tileAt(d, tileX, tileY) != TILE_FLOOR;
+}
+
+// Centre d'une salle, en pixels dans le monde
+Vector2 roomCenter(const Room *room)
+{
+    Vector2 c;
+    c.x = (room->x + room->width / 2.0f) * TILE_SIZE;
+    c.y = (room->y + room->height / 2.0f) * TILE_SIZE;
+    return c;
+}
+
+// ---------------------------------------------------------------------------
+//  Images et dessin
+// ---------------------------------------------------------------------------
+
+DungeonTextures loadDungeonTextures(void)
+{
+    DungeonTextures tex;
+    tex.sol     = LoadTexture("assets/sol.png");
+    tex.murs[0] = LoadTexture("assets/mur0.png");
+    tex.murs[1] = LoadTexture("assets/mur1.png");
+    tex.murs[2] = LoadTexture("assets/mur2.png");
+    tex.haut    = LoadTexture("assets/mur_haut.png");
+
+    // Pixels nets quand on agrandit les images
+    SetTextureFilter(tex.sol, TEXTURE_FILTER_POINT);
+    for (int i = 0; i < 3; i++) SetTextureFilter(tex.murs[i], TEXTURE_FILTER_POINT);
+    SetTextureFilter(tex.haut, TEXTURE_FILTER_POINT);
+
+    return tex;
+}
+
+void unloadDungeonTextures(DungeonTextures *tex)
+{
+    UnloadTexture(tex->sol);
+    for (int i = 0; i < 3; i++) UnloadTexture(tex->murs[i]);
+    UnloadTexture(tex->haut);
+}
+
+// Un mur montre sa face avant si la case du dessous n'est pas un mur
+static bool isWallFace(const Dungeon *d, int x, int y)
+{
+    return tileAt(d, x, y) == TILE_WALL && tileAt(d, x, y + 1) != TILE_WALL;
+}
+
+// Dessine une image 16x16 sur une tuile du monde
+static void drawTile(Texture2D texture, int x, int y)
+{
+    Rectangle source = { 0, 0, 16, 16 };
+    Rectangle dest = {
+        (float)(x * TILE_SIZE), (float)(y * TILE_SIZE),
+        TILE_SIZE, TILE_SIZE
+    };
+    DrawTexturePro(texture, source, dest, (Vector2){ 0, 0 }, 0.0f, WHITE);
+}
+
+// Dessine seulement les tuiles visibles a l'ecran, en vue de 3/4 :
+//  - un mur dont la case du dessous n'est pas un mur montre sa FACE (briques)
+//    et on pose le DESSUS du mur sur la case juste au-dessus ;
+//  - les autres murs montrent leur DESSUS ;
+//  - le sol au pied d'un mur recoit une ombre.
+void drawDungeon(const Dungeon *d, const DungeonTextures *tex, Camera2D camera)
+{
+    Vector2 hautGauche = GetScreenToWorld2D((Vector2){ 0, 0 }, camera);
+    Vector2 basDroite  = GetScreenToWorld2D(
+        (Vector2){ (float)GetScreenWidth(), (float)GetScreenHeight() }, camera);
+
+    int xMin = (int)floorf(hautGauche.x / TILE_SIZE) - 1;
+    int yMin = (int)floorf(hautGauche.y / TILE_SIZE) - 1;
+    int xMax = (int)floorf(basDroite.x / TILE_SIZE) + 1;
+    int yMax = (int)floorf(basDroite.y / TILE_SIZE) + 2;   // le dessus d'un mur deborde d'une case vers le haut
+
+    Color ombre = Fade(BLACK, 0.35f);
+
+    for (int y = yMin; y <= yMax; y++) {
+        for (int x = xMin; x <= xMax; x++) {
+            int tuile = tileAt(d, x, y);
+
+            if (tuile == TILE_FLOOR) {
+                drawTile(tex->sol, x, y);
+
+                // Ombre portee par le mur juste au-dessus
+                if (tileAt(d, x, y - 1) == TILE_WALL) {
+                    DrawRectangle(x * TILE_SIZE, y * TILE_SIZE,
+                                  TILE_SIZE, TILE_SIZE / 4, ombre);
+                }
+            }
+            else if (tuile == TILE_WALL) {
+                if (isWallFace(d, x, y)) {
+                    drawTile(tex->murs[variantAt(d, x, y)], x, y);
+                } else {
+                    drawTile(tex->haut, x, y);
+                }
+
+                // Dessus du mur pose sur la case au-dessus si elle est vide.
+                // On le fait aussi pour les coins pour ne pas avoir de "cran".
+                if (tileAt(d, x, y - 1) == TILE_EMPTY &&
+                    (isWallFace(d, x, y) || isWallFace(d, x - 1, y) || isWallFace(d, x + 1, y))) {
+                    drawTile(tex->haut, x, y - 1);
+                }
+            }
+            // TILE_EMPTY : rien (fond noir)
         }
     }
 }
