@@ -8,7 +8,8 @@ _Static_assert(0 <= MIN_SALLE_NORMALE && MIN_SALLE_NORMALE <= MAX_SALLE_NORMALE,
 _Static_assert(0 <= MIN_GRANDE_SALLE && MIN_GRANDE_SALLE <= MAX_GRANDE_SALLE,
                "Verifier les limites des grandes salles dans monster.h");
 
-// Planche de 4 colonnes : marche sur la ligne 1, attaque sur les lignes 2 et 3.
+// Quatre colonnes. La marche occupe la premiere ligne.
+// L'attaque en utilise deux pour le squelette et une pour les autres.
 #define LARGEUR_IMAGE      96
 #define HAUTEUR_IMAGE      64
 #define PIEDS_IMAGE_Y      56
@@ -20,12 +21,33 @@ _Static_assert(0 <= MIN_GRANDE_SALLE && MIN_GRANDE_SALLE <= MAX_GRANDE_SALLE,
 #define DUREE_POSE         0.08f
 #define RECHARGE_ATTAQUE   0.20f
 
-// Une seule texture pour tout le donjon, meme quand on recommence avec R.
-Texture2D chargerTextureMonstre(void)
+// Textures partagees entre toutes les salles.
+static Texture2D chargerPixelArt(const char *nom)
 {
-    Texture2D texture = LoadTexture(IMAGE_MONSTRE);
+    Texture2D texture = LoadTexture(nom);
     if (IsTextureValid(texture)) SetTextureFilter(texture, TEXTURE_FILTER_POINT);
     return texture;
+}
+
+TexturesMonstres chargerTexturesMonstres(void)
+{
+    TexturesMonstres t = {0};
+    t.personnages[SQUELETTE] = chargerPixelArt(IMAGE_MONSTRE);
+    t.personnages[ARCHER] = chargerPixelArt("assets/archer.png");
+    t.personnages[MAGICIEN] = chargerPixelArt("assets/magicien.png");
+    t.fleche = chargerPixelArt("assets/fleche.png");
+    t.feu = chargerPixelArt("assets/feu.png");
+    return t;
+}
+
+void libererTexturesMonstres(TexturesMonstres *t)
+{
+    for (int i = 0; i < NB_TYPES_MONSTRES; i++) {
+        if (IsTextureValid(t->personnages[i])) UnloadTexture(t->personnages[i]);
+    }
+    if (IsTextureValid(t->fleche)) UnloadTexture(t->fleche);
+    if (IsTextureValid(t->feu)) UnloadTexture(t->feu);
+    *t = (TexturesMonstres){0};
 }
 
 // Les portes sont du sol. On limite le carre aux bords interieurs, meme devant une porte.
@@ -99,8 +121,23 @@ void peuplerSalle(Room *salle)
         (salle->width - 2) * TILE_SIZE, (salle->height - 2) * TILE_SIZE
     };
     float ecart = fmaxf(2 * TILE_SIZE, TAILLE_MONSTRE);
+    int archers = 0, magiciens = 0;
     while (salle->nbMonstres < n && libres > 0) {
         Monster *m = &salle->monstres[salle->nbMonstres++];
+        // Un combattant de melee, puis un ennemi a distance si possible.
+        // On remplace des places existantes sans augmenter la population.
+        int tirage = GetRandomValue(0, 99);
+        m->type = SQUELETTE;
+        if (salle->nbMonstres == 2) m->type = tirage < 60 ? ARCHER : MAGICIEN;
+        if (salle->nbMonstres > 2) {
+            if (tirage < 25 && magiciens == 0) m->type = MAGICIEN;
+            else if (tirage >= 25 && tirage < 60 && archers < 2) m->type = ARCHER;
+        }
+        if (m->type == ARCHER) archers++;
+        if (m->type == MAGICIEN) {
+            magiciens++;
+            m->prochainSaut = GetRandomValue(TP_MIN_MS, TP_MAX_MS) / 1000.0f;
+        }
         m->pv = PV_SQUELETTE;
         m->centre = cases[GetRandomValue(0, libres - 1)];
         m->interieur = interieur;
@@ -164,6 +201,24 @@ void updateMonster(Monster *m, Vector2 piedsJoueur, float dt)
     float dy = piedsJoueur.y - m->centre.y;
     float distance = hypotf(dx, dy);
 
+    // Les ennemis a distance voient dans toutes les directions dans leur salle.
+    if (m->type != SQUELETTE) {
+        float rayon = m->type == ARCHER ? VISION_ARCHER : PORTEE_MAGIE;
+        if (distance > rayon || !CheckCollisionPointRec(piedsJoueur, m->interieur)) {
+            patrouiller(m, dt);
+            return;
+        }
+        if (dx != 0.0f) m->regardeAGauche = dx < 0.0f;
+        if (m->type == ARCHER && distance > PORTEE_ARCHER) {
+            float pas = fminf(APPROCHE_ARCHER * dt, distance - PORTEE_ARCHER);
+            m->centre.x += dx / distance * pas;
+            m->centre.y += dy / distance * pas;
+            resterDansLaSalle(m);
+        }
+        m->destination = m->centre;
+        return;
+    }
+
     // Angle mort de 90 degres centre dans le dos du squelette.
     // A 45 degres de l'axe arriere, le joueur est encore visible.
     float versLeDos = m->regardeAGauche ? dx : -dx;
@@ -215,14 +270,21 @@ bool animerMonstre(Monster *m, bool aBouge, bool peutToucher, float dt)
     if (peutToucher && m->recharge == 0.0f) {
         m->etat = MONSTRE_ATTAQUE;
         m->tempsAnimation = 0.0f;
-    } else if (aBouge) {
+    } else {
+        animerDeplacement(m, aBouge, dt);
+    }
+    return false;
+}
+
+void animerDeplacement(Monster *m, bool aBouge, float dt)
+{
+    if (aBouge) {
         m->etat = MONSTRE_MARCHE;
         m->tempsAnimation = fmodf(m->tempsAnimation + dt, IMAGES_MARCHE * DUREE_PAS);
     } else {
         m->etat = MONSTRE_REPOS;
         m->tempsAnimation = 0.0f;
     }
-    return false;
 }
 
 void drawMonster(const Monster *m, Texture2D texture)
@@ -241,7 +303,16 @@ void drawMonster(const Monster *m, Texture2D texture)
     if (m->etat == MONSTRE_MARCHE) {
         image = (int)(m->tempsAnimation / DUREE_PAS) % IMAGES_MARCHE;
     } else if (m->etat == MONSTRE_ATTAQUE) {
-        image += (int)(m->tempsAnimation / DUREE_POSE);
+        if (m->type == SQUELETTE) {
+            image += (int)(m->tempsAnimation / DUREE_POSE);
+        } else {
+            // Les 4 poses du bas correspondent au repos, a la preparation,
+            // a la visee (ou incantation) et au declenchement.
+            float duree = m->type == ARCHER ? PREPARATION_TIR : ALERTE_FEU;
+            if (m->tempsAnimation >= duree) image += 3;
+            else if (m->tempsAnimation >= duree * 0.40f) image += 2;
+            else image += 1;
+        }
     }
 
     Rectangle source = {
@@ -262,5 +333,6 @@ void drawMonster(const Monster *m, Texture2D texture)
         largeur, hauteur
     };
     DrawEllipse((int)m->centre.x, (int)piedsY, 13 * echelle, 3 * echelle, Fade(BLACK, 0.35f));
-    DrawTexturePro(texture, source, dest, (Vector2){0, 0}, 0.0f, WHITE);
+    float opacite = 1.0f - 0.75f * (m->portail / DUREE_PORTAIL);
+    DrawTexturePro(texture, source, dest, (Vector2){0, 0}, 0.0f, Fade(WHITE, opacite));
 }

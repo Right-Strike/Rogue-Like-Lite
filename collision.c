@@ -140,7 +140,7 @@ static bool peutToucherJoueur(const Monster *m, Rectangle joueur, Vector2 pieds)
     return CheckCollisionRecs(zone, joueur);
 }
 
-static void actualiserMonstre(Monster *m, const Room *salle, Player *joueur,
+static void actualiserMonstre(Monster *m, Room *salle, Player *joueur, Tirs *tirs,
                              Vector2 pieds, float dt)
 {
     Rectangle depart = hitboxMonstre(m);
@@ -156,6 +156,10 @@ static void actualiserMonstre(Monster *m, const Room *salle, Player *joueur,
     }
 
     bool aBouge = position.x != depart.x || position.y != depart.y;
+    if (m->type != SQUELETTE) {
+        actualiserDistance(m, salle, tirs, joueur, pieds, aBouge, dt);
+        return;
+    }
     bool peutToucher = peutToucherJoueur(m, joueur->rect, pieds);
     if (animerMonstre(m, aBouge, peutToucher, dt)) {
         blesserJoueur(joueur, DEGATS_SQUELETTE);
@@ -210,7 +214,7 @@ static void attaqueJoueur(Player *joueur, Room *salle)
     }
 }
 
-void updatePersonnages(Player *joueur, Dungeon *donjon, float dt)
+void updatePersonnages(Player *joueur, Dungeon *donjon, Tirs *tirs, float dt)
 {
     joueur->tempsImpact = fmaxf(0.0f, joueur->tempsImpact - dt);
     if (joueur->pv == 0) return;
@@ -224,7 +228,8 @@ void updatePersonnages(Player *joueur, Dungeon *donjon, float dt)
 
     // Reprendre l'adresse APRES updateDungeon, qui peut reallouer le tableau.
     Room *salle = salleDuJoueur(donjon, pieds);
-    if (!salle) return;
+    actualiserTirs(tirs, donjon, salle, joueur, centre(depart), dt);
+    if (!salle || joueur->pv <= 0) return;
 
     // Au moment de l'impact, retirer les squelettes tues avant leur tour.
     if (impact) {
@@ -232,6 +237,6 @@ void updatePersonnages(Player *joueur, Dungeon *donjon, float dt)
     }
     
     for (int i = 0; i < salle->nbMonstres && joueur->pv > 0; i++) {
-        actualiserMonstre(&salle->monstres[i], salle, joueur, pieds, dt);
+        actualiserMonstre(&salle->monstres[i], salle, joueur, tirs, pieds, dt);
     }
 }

@@ -12,6 +12,7 @@
 
 // Le monde (les salles sont creees au fur et a mesure)
 static Dungeon dungeon;
+static Tirs tirs;
 
 static void dessinerMenu(void)
 {
@@ -73,7 +74,7 @@ static void dessinerFinDePartie(void)
 
 // Les memes limites que la camera du donjon, avec une marge pour le dessin.
 static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
-                                Texture2D texture, Camera2D camera)
+                                const TexturesMonstres *textures, Camera2D camera)
 {
     Vector2 haut = GetScreenToWorld2D((Vector2){0, 0}, camera);
     Vector2 bas = GetScreenToWorld2D((Vector2){GetScreenWidth(), GetScreenHeight()}, camera);
@@ -82,6 +83,10 @@ static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
     int gxMax = (int)floorf((bas.x + TILE_SIZE) / (CELL_W * TILE_SIZE));
     int gyMax = (int)floorf((bas.y + TILE_SIZE) / (CELL_H * TILE_SIZE));
     float piedsY = joueur->rect.y + joueur->rect.height;
+
+    const Room *active = (tirs.indexSalle >= 0 && tirs.indexSalle < d->nbRooms)
+                       ? &d->rooms[tirs.indexSalle] : NULL;
+    dessinerEffetsSol(active);
 
     // Dessiner les monstres derriere le joueur, le joueur, puis ceux devant.
     for (int passe = 0; passe < 2; passe++) {
@@ -95,15 +100,17 @@ static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
                     const Monster *m = &salle->monstres[i];
                     bool devant = m->etat == MONSTRE_ATTAQUE ||
                                   m->centre.y + TAILLE_MONSTRE / 2.0f > piedsY;
-                    if (devant == (passe == 1)) drawMonster(m, texture);
+                    if (devant == (passe == 1)) drawMonster(m, textures->personnages[m->type]);
                 }
             }
         }
     }
+    dessinerEffetsDistance(active, &tirs, textures);
 }
 
 static bool nouveauDonjon(Dungeon *d, Player *joueur)
 {
+    tirs = (Tirs){0};
     freeDungeon(d);                            // oublie l'ancien monde (s'il y en a un)
     initDungeon(d);
     if (d->nbRooms == 0) return false;
@@ -125,7 +132,7 @@ int main(void)
 
     Player joueur;
     initPlayer(&joueur);
-    Texture2D textureSquelette = chargerTextureMonstre();
+    TexturesMonstres textures = chargerTexturesMonstres();
     bool donjonPret = nouveauDonjon(&dungeon, &joueur);
 
     Camera2D camera = {0};
@@ -149,7 +156,7 @@ int main(void)
                 ToggleBorderlessWindowed();
             }
 
-            updatePersonnages(&joueur, &dungeon, GetFrameTime());
+            updatePersonnages(&joueur, &dungeon, &tirs, GetFrameTime());
         }
 
         // La camera suit le joueur et le garde au centre de l'ecran
@@ -168,7 +175,7 @@ int main(void)
 
             BeginMode2D(camera);
                 drawDungeon(&dungeon, &texDonjon, camera);
-                dessinerPersonnages(&dungeon, &joueur, textureSquelette, camera);
+                dessinerPersonnages(&dungeon, &joueur, &textures, camera);
             EndMode2D();
 
             if (joueur.pv == 0) dessinerFinDePartie();
@@ -178,7 +185,7 @@ int main(void)
         EndDrawing();
     }
 
-    if (IsTextureValid(textureSquelette)) UnloadTexture(textureSquelette);
+    libererTexturesMonstres(&textures);
     unloadPlayer(&joueur);
     unloadDungeonTextures(&texDonjon);
     freeDungeon(&dungeon);

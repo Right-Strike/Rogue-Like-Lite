@@ -10,7 +10,27 @@
 #define VITESSE_PATROUILLE 60.0f             // pixels par seconde
 #define VITESSE_POURSUITE  130.0f
 #define DEGATS_SQUELETTE   20
-#define PV_SQUELETTE 10
+#define PV_SQUELETTE       10
+
+// Archer. Distances en pixels et temps en secondes.
+#define VISION_ARCHER      (9.0f * TILE_SIZE)
+#define PORTEE_ARCHER      (5.0f * TILE_SIZE)
+#define APPROCHE_ARCHER    95.0f
+#define PREPARATION_TIR    0.48f
+#define RECHARGE_TIR       1.30f
+#define VITESSE_FLECHE     235.0f
+#define DEGATS_FLECHE      20
+
+// Magicien. Le centre de la zone est fixe des le debut de l'alerte.
+#define PORTEE_MAGIE       (8.0f * TILE_SIZE)
+#define RAYON_FEU          38.0f
+#define ALERTE_FEU         1.00f
+#define DUREE_FLAMMES      0.36f
+#define RECHARGE_FEU       1.80f
+#define DEGATS_FEU         30
+#define TP_MIN_MS          3000
+#define TP_MAX_MS          6000
+#define DUREE_PORTAIL      0.33f
 
 // Superficie du sol interieur, sans les murs. Au maximum 6 par salle.
 #define SEUIL_GRANDE_SALLE 320
@@ -19,6 +39,14 @@
 #define MIN_GRANDE_SALLE   3
 #define MAX_GRANDE_SALLE   6
 
+typedef enum { SQUELETTE, ARCHER, MAGICIEN, NB_TYPES_MONSTRES } TypeMonstre;
+
+typedef struct {
+    Texture2D personnages[NB_TYPES_MONSTRES];
+    Texture2D fleche;
+    Texture2D feu;
+} TexturesMonstres;
+
 typedef enum {
     MONSTRE_REPOS,
     MONSTRE_MARCHE,
@@ -26,6 +54,7 @@ typedef enum {
 } EtatMonstre;
 
 typedef struct Monster {
+    TypeMonstre type;
     int pv;
     Vector2 centre;         // en pixels dans le monde
     Vector2 destination;    // prochain point de patrouille
@@ -34,9 +63,17 @@ typedef struct Monster {
     EtatMonstre etat;
     float tempsAnimation;
     float recharge;
+
+    // Etat individuel du magicien
+    Vector2 cibleFeu;
+    float prochainSaut;
+    float portail;
+    Vector2 origineSaut;
 } Monster;
 
-Texture2D chargerTextureMonstre(void);
+TexturesMonstres chargerTexturesMonstres(void);
+void libererTexturesMonstres(TexturesMonstres *textures);
+void animerDeplacement(Monster *m, bool aBouge, float dt);
 void peuplerSalle(Room *salle);
 void updateMonster(Monster *m, Vector2 piedsJoueur, float dt);
 // Apres les collisions, renvoie vrai uniquement au moment d'un impact reussi.
