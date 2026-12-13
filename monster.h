@@ -19,7 +19,7 @@
 #define PREPARATION_TIR    0.48f
 #define RECHARGE_TIR       1.30f
 #define VITESSE_FLECHE     235.0f
-#define DEGATS_FLECHE      20
+#define DEGATS_FLECHE      10
 
 // Magicien. Le centre de la zone est fixe des le debut de l'alerte.
 #define PORTEE_MAGIE       (8.0f * TILE_SIZE)
@@ -27,17 +27,24 @@
 #define ALERTE_FEU         1.00f
 #define DUREE_FLAMMES      0.36f
 #define RECHARGE_FEU       1.80f
-#define DEGATS_FEU         30
+#define DEGATS_FEU         20
 #define TP_MIN_MS          3000
 #define TP_MAX_MS          6000
 #define DUREE_PORTAIL      0.33f
 
-// Superficie du sol interieur, sans les murs. Au maximum 6 par salle.
+// Superficie du sol interieur, sans les murs, avant ajout du bonus.
 #define SEUIL_GRANDE_SALLE 320
 #define MIN_SALLE_NORMALE  2
 #define MAX_SALLE_NORMALE  4
 #define MIN_GRANDE_SALLE   3
 #define MAX_GRANDE_SALLE   6
+
+// Un ennemi supplementaire par palier, plus 12,5 % de cadence par palier.
+#define SALLES_PAR_PALIER  3
+#define PALIERS_MAX        4
+#define GAIN_CADENCE       0.125f
+#define MAX_BASE ((MAX_GRANDE_SALLE > MAX_SALLE_NORMALE) ? MAX_GRANDE_SALLE : MAX_SALLE_NORMALE)
+#define MAX_PAR_SALLE (MAX_BASE + PALIERS_MAX)
 
 typedef enum { SQUELETTE, ARCHER, MAGICIEN, NB_TYPES_MONSTRES } TypeMonstre;
 
@@ -63,6 +70,7 @@ typedef struct Monster {
     EtatMonstre etat;
     float tempsAnimation;
     float recharge;
+    float restePas;        // distance avant le prochain bruit de pas
 
     // Etat individuel du magicien
     Vector2 cibleFeu;
@@ -77,7 +85,7 @@ void animerDeplacement(Monster *m, bool aBouge, float dt);
 void peuplerSalle(Room *salle);
 void updateMonster(Monster *m, Vector2 piedsJoueur, float dt);
 // Apres les collisions, renvoie vrai uniquement au moment d'un impact reussi.
-bool animerMonstre(Monster *m, bool aBouge, bool peutToucher, float dt);
+bool animerMonstre(Monster *m, bool aBouge, bool peutToucher, float dt, float cadence);
 void drawMonster(const Monster *m, Texture2D texture);
 
 void blesserMonstre(Monster *m, int degats);

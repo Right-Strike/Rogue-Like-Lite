@@ -1,4 +1,6 @@
 #include "collision.h"
+#include "son.h"
+#include "bris.h"
 
 #include <float.h>
 #include <math.h>
@@ -50,9 +52,8 @@ static Vector2 centre(Rectangle r)
     return (Vector2){ r.x + r.width / 2.0f, r.y + r.height / 2.0f };
 }
 
-// Un joueur rencontre jusqu'a 6 monstres. Un squelette rencontre le joueur
-// et les autres squelettes de sa salle, jamais sa propre hitbox.
-#define MAX_OBSTACLES ((MAX_GRANDE_SALLE > MAX_SALLE_NORMALE) ? MAX_GRANDE_SALLE : MAX_SALLE_NORMALE)
+// Soit tous les ennemis, soit les autres ennemis et le joueur.
+#define MAX_OBSTACLES MAX_PAR_SALLE
 typedef struct {
     Rectangle corps[MAX_OBSTACLES];
     int nombre;
@@ -141,7 +142,7 @@ static bool peutToucherJoueur(const Monster *m, Rectangle joueur, Vector2 pieds)
 }
 
 static void actualiserMonstre(Monster *m, Room *salle, Player *joueur, Tirs *tirs,
-                             Vector2 pieds, float dt)
+                             Vector2 pieds, float dt, float cadence)
 {
     Rectangle depart = hitboxMonstre(m);
     updateMonster(m, pieds, dt);
@@ -156,12 +157,15 @@ static void actualiserMonstre(Monster *m, Room *salle, Player *joueur, Tirs *tir
     }
 
     bool aBouge = position.x != depart.x || position.y != depart.y;
+    // Mesurer le mouvement avant une eventuelle teleportation.
+    if (aBouge) pasEnnemi(&m->restePas, hypotf(position.x-depart.x, position.y-depart.y),
+                          hypotf(m->centre.x-pieds.x, m->centre.y-pieds.y));
     if (m->type != SQUELETTE) {
-        actualiserDistance(m, salle, tirs, joueur, pieds, aBouge, dt);
+        actualiserDistance(m, salle, tirs, joueur, pieds, aBouge, dt, cadence);
         return;
     }
     bool peutToucher = peutToucherJoueur(m, joueur->rect, pieds);
-    if (animerMonstre(m, aBouge, peutToucher, dt)) {
+    if (animerMonstre(m, aBouge, peutToucher, dt, cadence)) {
         blesserJoueur(joueur, DEGATS_SQUELETTE);
     }
 }
@@ -202,6 +206,9 @@ static void attaqueJoueur(Player *joueur, Room *salle)
 
         if (m->pv <= 0) {
 
+            // L'effet garde sa propre position, sans conserver de pointeur.
+            briserSquelette(m, joueur->regardeAGauche);
+            jouerBruit(SON_MORT);
             // Remplacer le monstre mort par le dernier
             salle->monstres[i] =
                 salle->monstres[salle->nbMonstres - 1];
@@ -216,27 +223,32 @@ static void attaqueJoueur(Player *joueur, Room *salle)
 
 void updatePersonnages(Player *joueur, Dungeon *donjon, Tirs *tirs, float dt)
 {
+    avancerBris(dt);
     joueur->tempsImpact = fmaxf(0.0f, joueur->tempsImpact - dt);
     if (joueur->pv == 0) return;
 
     Rectangle depart = joueur->rect;
     updatePlayer(joueur, donjon);
+    bool attaquait = joueur->enAttaque;
     bool impact = actualiserAttaqueJoueur(joueur, dt);
+    if (!attaquait && joueur->enAttaque) jouerBruit(SON_EPEE);
     joueur->rect = limiterTrajet(depart, joueur->rect, donjon, NULL);
+    pasJoueur(hypotf(joueur->rect.x-depart.x, joueur->rect.y-depart.y));
     Vector2 pieds = centre(joueur->rect);
     updateDungeon(donjon, pieds);
 
     // Reprendre l'adresse APRES updateDungeon, qui peut reallouer le tableau.
     Room *salle = salleDuJoueur(donjon, pieds);
     actualiserTirs(tirs, donjon, salle, joueur, centre(depart), dt);
-    if (!salle || joueur->pv <= 0) return;
+    if (!salle || !salle->visible || joueur->pv <= 0) return;
 
     // Au moment de l'impact, retirer les squelettes tues avant leur tour.
     if (impact) {
         attaqueJoueur(joueur, salle);
     }
-    
+
+    float cadence = 1.0f + GAIN_CADENCE * palierDonjon(donjon);
     for (int i = 0; i < salle->nbMonstres && joueur->pv > 0; i++) {
-        actualiserMonstre(&salle->monstres[i], salle, joueur, tirs, pieds, dt);
+        actualiserMonstre(&salle->monstres[i], salle, joueur, tirs, pieds, dt, cadence);
     }
 }

@@ -3,6 +3,8 @@
 #include "monster.h"
 #include "player.h"
 #include "collision.h"
+#include "son.h"
+#include "bris.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -61,6 +63,34 @@ static void dessinerVie(const Player *joueur)
     DrawText(texte, texteX, y + 3, 20, WHITE);
 }
 
+static void dessinerProgression(const Dungeon *d)
+{
+    int niveau = palierDonjon(d) + 1;
+    const char *texte = TextFormat("Salles  %d    Niveau  %d", d->sallesExplorees, niveau);
+    int w = MeasureText(texte, 16) + 24;
+    DrawRectangle(14, 14, w, 38, Fade((Color){22,15,34,255}, 0.90f));
+    DrawText(texte, 26, 22, 16, (Color){255,235,194,255});
+    int largeur = (w-20)/(PALIERS_MAX+1);
+    for (int i = 0; i <= PALIERS_MAX; i++)
+        DrawRectangle(26 + i*largeur, 42, largeur-4, 4,
+                      i < niveau ? ORANGE : (Color){83,68,95,255});
+}
+
+static bool danger(const Dungeon *d, const Player *p)
+{
+    // La musique change des la preparation d'un coup, meme si on l'esquive.
+    if (p->tempsImpact > 0 || tirs.nombre > 0) return true;
+    Vector2 pieds = {p->rect.x + p->rect.width*0.5f, p->rect.y + p->rect.height*0.5f};
+    if (tirs.indexSalle < 0 || tirs.indexSalle >= d->nbRooms) return false;
+    const Room *r = &d->rooms[tirs.indexSalle];
+    for (int i = 0; i < r->nbMonstres; i++) {
+        const Monster *m = &r->monstres[i];
+        if (m->etat == MONSTRE_ATTAQUE && CheckCollisionPointRec(pieds, m->interieur))
+            return true;
+    }
+    return false;
+}
+
 static void dessinerFinDePartie(void)
 {
     int cx = GetScreenWidth() / 2;
@@ -87,6 +117,7 @@ static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
     const Room *active = (tirs.indexSalle >= 0 && tirs.indexSalle < d->nbRooms)
                        ? &d->rooms[tirs.indexSalle] : NULL;
     dessinerEffetsSol(active);
+    dessinerBris(textures);
 
     // Dessiner les monstres derriere le joueur, le joueur, puis ceux devant.
     for (int passe = 0; passe < 2; passe++) {
@@ -110,6 +141,8 @@ static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
 
 static bool nouveauDonjon(Dungeon *d, Player *joueur)
 {
+    arreterSon();
+    effacerBris();
     tirs = (Tirs){0};
     freeDungeon(d);                            // oublie l'ancien monde (s'il y en a un)
     initDungeon(d);
@@ -127,6 +160,7 @@ int main(void)
     InitWindow(800, 450, "Rogue Like MMO");
     ToggleBorderlessWindowed();
     SetTargetFPS(60);
+    initialiserSon();
 
     bool menuVisible = true;
 
@@ -156,7 +190,11 @@ int main(void)
                 ToggleBorderlessWindowed();
             }
 
-            updatePersonnages(&joueur, &dungeon, &tirs, GetFrameTime());
+            float dt = GetFrameTime();
+            bool vivant = joueur.pv > 0;
+            updatePersonnages(&joueur, &dungeon, &tirs, dt);
+            if (joueur.pv > 0) actualiserMusique(danger(&dungeon, &joueur), dt);
+            else if (vivant) arreterSon();
         }
 
         // La camera suit le joueur et le garde au centre de l'ecran
@@ -178,6 +216,7 @@ int main(void)
                 dessinerPersonnages(&dungeon, &joueur, &textures, camera);
             EndMode2D();
 
+            dessinerProgression(&dungeon);
             if (joueur.pv == 0) dessinerFinDePartie();
             dessinerVie(&joueur);
         }
@@ -185,6 +224,7 @@ int main(void)
         EndDrawing();
     }
 
+    libererSon();
     libererTexturesMonstres(&textures);
     unloadPlayer(&joueur);
     unloadDungeonTextures(&texDonjon);
