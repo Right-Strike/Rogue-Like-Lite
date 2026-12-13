@@ -3,6 +3,8 @@
 #include <math.h>
 #include <stdlib.h>
 
+_Static_assert(SALLES_PAR_PALIER > 0 && PALIERS_MAX >= 0, "Verifier les paliers");
+
 _Static_assert(0 <= MIN_SALLE_NORMALE && MIN_SALLE_NORMALE <= MAX_SALLE_NORMALE,
                "Verifier les limites des salles normales dans monster.h");
 _Static_assert(0 <= MIN_GRANDE_SALLE && MIN_GRANDE_SALLE <= MAX_GRANDE_SALLE,
@@ -110,7 +112,10 @@ void peuplerSalle(Room *salle)
 
     int n = nombreMonstres(salle);
     if (!libres || !n) return;
-    salle->monstres = calloc(n, sizeof(Monster));
+    // Preparer les renforts sur des cases libres. Ils ne sont ni dessines
+    // ni solides tant que la salle n'a pas ete decouverte.
+    int capacite = n + PALIERS_MAX;
+    salle->monstres = calloc(capacite, sizeof(Monster));
     if (!salle->monstres) {
         TraceLog(LOG_WARNING, "Impossible de creer les monstres de la salle");
         return;
@@ -122,7 +127,7 @@ void peuplerSalle(Room *salle)
     };
     float ecart = fmaxf(2 * TILE_SIZE, TAILLE_MONSTRE);
     int archers = 0, magiciens = 0;
-    while (salle->nbMonstres < n && libres > 0) {
+    while (salle->nbMonstres < capacite && libres > 0) {
         Monster *m = &salle->monstres[salle->nbMonstres++];
         // Un combattant de melee, puis un ennemi a distance si possible.
         // On remplace des places existantes sans augmenter la population.
@@ -139,6 +144,7 @@ void peuplerSalle(Room *salle)
             m->prochainSaut = GetRandomValue(TP_MIN_MS, TP_MAX_MS) / 1000.0f;
         }
         m->pv = PV_SQUELETTE;
+        m->restePas = (float)((salle->nbMonstres * 13) % 32);
         m->centre = cases[GetRandomValue(0, libres - 1)];
         m->interieur = interieur;
         m->regardeAGauche = GetRandomValue(0, 1) != 0;
@@ -153,6 +159,10 @@ void peuplerSalle(Room *salle)
             cases[restantes++] = cases[i];
         }
         libres = restantes;
+    }
+    if (salle->nbMonstres > n) {
+        salle->reserve = salle->nbMonstres - n;
+        salle->nbMonstres = n;
     }
 }
 
@@ -245,11 +255,11 @@ void updateMonster(Monster *m, Vector2 piedsJoueur, float dt)
     }
 }
 
-bool animerMonstre(Monster *m, bool aBouge, bool peutToucher, float dt)
+bool animerMonstre(Monster *m, bool aBouge, bool peutToucher, float dt, float cadence)
 {
     if (m->etat == MONSTRE_ATTAQUE) {
         float precedent = m->tempsAnimation;
-        m->tempsAnimation += dt;
+        m->tempsAnimation += dt * cadence;
         const float impact = IMAGE_IMPACT * DUREE_POSE;
 
         // Un seul test par coup, meme quand une image dure longtemps.
@@ -266,7 +276,7 @@ bool animerMonstre(Monster *m, bool aBouge, bool peutToucher, float dt)
         return false;
     }
 
-    m->recharge = fmaxf(0.0f, m->recharge - dt);
+    m->recharge = fmaxf(0.0f, m->recharge - dt * cadence);
     if (peutToucher && m->recharge == 0.0f) {
         m->etat = MONSTRE_ATTAQUE;
         m->tempsAnimation = 0.0f;

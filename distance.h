@@ -21,7 +21,7 @@ typedef struct {
 void actualiserTirs(Tirs *tirs, Dungeon *d, Room *salle, Player *joueur,
                      Vector2 anciensPieds, float dt);
 void actualiserDistance(Monster *m, Room *salle, Tirs *tirs, Player *joueur,
-                       Vector2 pieds, bool aBouge, float dt);
+                       Vector2 pieds, bool aBouge, float dt, float cadence);
 void dessinerEffetsSol(const Room *salle);
 void dessinerEffetsDistance(const Room *salle, const Tirs *tirs,
                             const TexturesMonstres *textures);

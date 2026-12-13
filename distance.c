@@ -1,4 +1,5 @@
 #include "distance.h"
+#include "son.h"
 
 #include <math.h>
 
@@ -25,6 +26,7 @@ static void tirer(Tirs *tirs, const Monster *m, Vector2 cible)
     f->direction = dir;  // Figee a la sortie de l'arc.
     f->position = (Vector2){m->centre.x + dir.x * 13, m->centre.y + dir.y * 13};
     f->salle = m->interieur;
+    jouerBruit(SON_FLECHE);
 }
 
 static void interrompre(Monster *m)
@@ -129,7 +131,7 @@ static void teleporter(Monster *m, const Room *salle, Vector2 pieds)
 }
 
 void actualiserDistance(Monster *m, Room *salle, Tirs *tirs, Player *joueur,
-                        Vector2 pieds, bool aBouge, float dt)
+                        Vector2 pieds, bool aBouge, float dt, float cadence)
 {
     bool archer = m->type == ARCHER;
     float attente = archer ? PREPARATION_TIR : ALERTE_FEU;
@@ -143,17 +145,19 @@ void actualiserDistance(Monster *m, Room *salle, Tirs *tirs, Player *joueur,
 
     if (m->etat == MONSTRE_ATTAQUE) {
         float avant = m->tempsAnimation;
-        m->tempsAnimation += dt;
+        m->tempsAnimation += dt * cadence;
         if (archer && avant < attente) m->regardeAGauche = pieds.x < m->centre.x;
 
         if (avant < attente && m->tempsAnimation >= attente) {
             // Le tir vise la position au lacher. Le sort utilise la position
-            // memorisee une seconde plus tot, quand l'alerte est apparue.
+            // memorisee quand l'alerte est apparue.
             if (archer) {
                 if (aPortee) tirer(tirs, m, pieds);
                 else { interrompre(m); return; }
-            } else if (distanceEntre(pieds, m->cibleFeu) <= RAYON_FEU) {
-                blesserJoueur(joueur, DEGATS_FEU);
+            } else {
+                jouerBruit(SON_FEU); // le sort explose meme en cas d'esquive
+                if (distanceEntre(pieds, m->cibleFeu) <= RAYON_FEU)
+                    blesserJoueur(joueur, DEGATS_FEU);
             }
             if (m->tempsAnimation >= attente + suite) m->tempsAnimation = attente;
         }
@@ -165,7 +169,7 @@ void actualiserDistance(Monster *m, Room *salle, Tirs *tirs, Player *joueur,
         return;
     }
 
-    m->recharge = fmaxf(0, m->recharge - dt);
+    m->recharge = fmaxf(0, m->recharge - dt * cadence);
     if (!archer && m->prochainSaut <= 0) {
         teleporter(m, salle, pieds);
     } else if (aPortee && m->recharge <= 0) {

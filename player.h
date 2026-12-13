@@ -28,8 +28,8 @@
 #define DEGATS_JOUEUR      10
 #define PORTEE_ATTAQUE     30.0f  // depuis le bord de la hitbox du chevalier
 #define HAUTEUR_ATTAQUE    32.0f
-#define COOLDOWN_ATTAQUE   0.80f  // duree minimale entre deux debuts de coup
-#define DUREE_POSE_ATTAQUE 0.1f  // 6 poses, soit 0,36 seconde au total
+#define COOLDOWN_ATTAQUE   0.60f  // duree minimale entre deux debuts de coup
+#define DUREE_POSE_ATTAQUE 0.06f  // 6 poses, soit 0,36 seconde au total
 
 typedef struct {
     Rectangle rect;          // hitbox (pieds), en pixels dans le monde

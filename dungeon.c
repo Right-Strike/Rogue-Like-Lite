@@ -272,6 +272,7 @@ static int createRoom(Dungeon *d, int gx, int gy, bool depart)
     // Une seule fois, quand le sol, les murs et les passages sont prets.
     r->monstres = NULL;
     r->nbMonstres = 0;
+    r->reserve = 0;
     if (!depart) peuplerSalle(r);
 
     return index;
@@ -300,6 +301,7 @@ static void ensureNeighbors(Dungeon *d, int index)
 
 void initDungeon(Dungeon *d)
 {
+    d->sallesExplorees = 0;
     d->rooms = NULL;
     d->nbRooms = 0;
     d->capacity = 0;
@@ -317,11 +319,20 @@ void freeDungeon(Dungeon *d)
     for (int i = 0; i < d->nbRooms; i++) free(d->rooms[i].monstres);
     free(d->rooms);
     free(d->table);
+    d->sallesExplorees = 0;
     d->rooms = NULL;
     d->table = NULL;
     d->nbRooms = 0;
     d->capacity = 0;
     d->tableSize = 0;
+}
+
+// Valeur de 0 a PALIERS_MAX. Les trois premieres salles gardent le rythme initial.
+int palierDonjon(const Dungeon *d)
+{
+    if (d->sallesExplorees <= 0) return 0;
+    int palier = (d->sallesExplorees - 1) / SALLES_PAR_PALIER;
+    return palier > PALIERS_MAX ? PALIERS_MAX : palier;
 }
 
 // A appeler a chaque image avec la position du joueur (en pixels)
@@ -333,7 +344,18 @@ void updateDungeon(Dungeon *d, Vector2 position)
     int index = findRoom(d, floorDiv(tileX, CELL_W), floorDiv(tileY, CELL_H));
     if (index < 0) return;
 
-    d->rooms[index].visible = true;
+    // Une cellule peut contenir un couloir. Attendre que le centre des pieds
+    // franchisse le seuil, meme si la salle est generee depuis longtemps.
+    Room *r = &d->rooms[index];
+    if (!r->visible && tileX > r->x && tileY > r->y &&
+        tileX < r->x + r->width - 1 && tileY < r->y + r->height - 1 &&
+        tileAt(d, tileX, tileY) == TILE_FLOOR) {
+        r->visible = true;
+        d->sallesExplorees++;
+        int bonus = palierDonjon(d);
+        r->nbMonstres += (bonus < r->reserve) ? bonus : r->reserve;
+        r->reserve = 0; // plus de renforts au retour, meme si le palier change
+    }
     ensureNeighbors(d, index);   // les salles d'a cote existent avant qu'on les voie
 }
 
@@ -360,28 +382,60 @@ Vector2 roomCenter(const Room *room)
 //  Images et dessin
 // ---------------------------------------------------------------------------
 
+// Permet aussi de lancer le jeu sans les cinq textures de decor du groupe.
+static Texture2D textureDonjon(const char *nom)
+{
+    Texture2D t = {0};
+    if (FileExists(nom)) t = LoadTexture(nom);
+    if (IsTextureValid(t)) SetTextureFilter(t, TEXTURE_FILTER_POINT);
+    return t;
+}
+
 DungeonTextures loadDungeonTextures(void)
 {
-    DungeonTextures tex;
-    tex.sol     = LoadTexture("assets/sol.png");
-    tex.murs[0] = LoadTexture("assets/mur0.png");
-    tex.murs[1] = LoadTexture("assets/mur1.png");
-    tex.murs[2] = LoadTexture("assets/mur2.png");
-    tex.haut    = LoadTexture("assets/mur_haut.png");
-
-    // Pixels nets quand on agrandit les images
-    SetTextureFilter(tex.sol, TEXTURE_FILTER_POINT);
-    for (int i = 0; i < 3; i++) SetTextureFilter(tex.murs[i], TEXTURE_FILTER_POINT);
-    SetTextureFilter(tex.haut, TEXTURE_FILTER_POINT);
-
-    return tex;
+    return (DungeonTextures){
+        .sol = textureDonjon("assets/sol.png"),
+        .murs = {textureDonjon("assets/mur0.png"), textureDonjon("assets/mur1.png"),
+                 textureDonjon("assets/mur2.png")},
+        .haut = textureDonjon("assets/mur_haut.png")
+    };
 }
 
 void unloadDungeonTextures(DungeonTextures *tex)
 {
-    UnloadTexture(tex->sol);
-    for (int i = 0; i < 3; i++) UnloadTexture(tex->murs[i]);
-    UnloadTexture(tex->haut);
+    if (IsTextureValid(tex->sol)) UnloadTexture(tex->sol);
+    for (int i=0; i<3; i++)
+        if (IsTextureValid(tex->murs[i])) UnloadTexture(tex->murs[i]);
+    if (IsTextureValid(tex->haut)) UnloadTexture(tex->haut);
+}
+
+typedef enum { DALLE, BRIQUES, DESSUS } Decor;
+
+static void decorSimple(Decor type, int x, int y)
+{
+    int u = x*TILE_SIZE, v = y*TILE_SIZE, t = TILE_SIZE;
+    unsigned n = (unsigned)x*1597u ^ (unsigned)y*4051u;
+    int k = (int)(n%9);
+    DrawRectangle(u,v,t,t,(Color){27,24,44,255});
+    if (type == DALLE) {
+        DrawRectangle(u+1,v+1,t-1,t-1,(Color){46+k,43+k,68+k,255});
+        DrawRectangle(u+2,v+1,t-3,1,(Color){71+k,64+k,91+k,255});
+        DrawRectangle(u+1,v+2,1,t-3,(Color){61+k,54+k,81+k,255});
+        DrawRectangle(u+4+k*2,v+7+k,4,1,(Color){72,67,92,255});
+        DrawRectangle(u+9+k,v+t-6-k,2,2,(Color){42,38,61,255});
+    } else if (type == DESSUS) {
+        DrawRectangle(u+1,v+1,t-2,t-2,(Color){82+k,76+k,106+k,255});
+        DrawRectangle(u+2,v+1,t-4,3,(Color){134,119,150,255});
+        DrawRectangle(u+2,v+t-5,t-4,4,(Color){54,45,73,255});
+        DrawRectangle(u+1,v+2,2,t-7,(Color){101,91,126,255});
+    } else {
+        for (int i=0;i<3;i++) {
+            int yy = v + i*t/3;
+            DrawRectangle(u+1,yy+1,t-1,t/3-1,(Color){67+k-8*i,58+k-7*i,89+k-9*i,255});
+            DrawRectangle(u+2,yy+1,t-3,2,(Color){96-12*i,84-9*i,118-12*i,255});
+            if (i%2) DrawRectangle(u+t/2,yy,2,t/3,(Color){38,33,56,255});
+        }
+    }
 }
 
 // Un mur montre sa face avant si la case du dessous n'est pas un mur
@@ -391,8 +445,12 @@ static bool isWallFace(const Dungeon *d, int x, int y)
 }
 
 // Dessine une image 16x16 sur une tuile du monde
-static void drawTile(Texture2D texture, int x, int y)
+static void drawTile(Texture2D texture, int x, int y, Decor type)
 {
+    if (!IsTextureValid(texture)) {
+        decorSimple(type,x,y);
+        return;
+    }
     Rectangle source = { 0, 0, 16, 16 };
     Rectangle dest = {
         (float)(x * TILE_SIZE), (float)(y * TILE_SIZE),
@@ -424,7 +482,7 @@ void drawDungeon(const Dungeon *d, const DungeonTextures *tex, Camera2D camera)
             int tuile = tileAt(d, x, y);
 
             if (tuile == TILE_FLOOR) {
-                drawTile(tex->sol, x, y);
+                drawTile(tex->sol, x, y, DALLE);
 
                 // Ombre portee par le mur juste au-dessus
                 if (tileAt(d, x, y - 1) == TILE_WALL) {
@@ -434,16 +492,16 @@ void drawDungeon(const Dungeon *d, const DungeonTextures *tex, Camera2D camera)
             }
             else if (tuile == TILE_WALL) {
                 if (isWallFace(d, x, y)) {
-                    drawTile(tex->murs[variantAt(d, x, y)], x, y);
+                    drawTile(tex->murs[variantAt(d, x, y)], x, y, BRIQUES);
                 } else {
-                    drawTile(tex->haut, x, y);
+                    drawTile(tex->haut, x, y, DESSUS);
                 }
 
                 // Dessus du mur pose sur la case au-dessus si elle est vide.
                 // On le fait aussi pour les coins pour ne pas avoir de "cran".
                 if (tileAt(d, x, y - 1) == TILE_EMPTY &&
                     (isWallFace(d, x, y) || isWallFace(d, x - 1, y) || isWallFace(d, x + 1, y))) {
-                    drawTile(tex->haut, x, y - 1);
+                    drawTile(tex->haut, x, y - 1, DESSUS);
                 }
             }
             // TILE_EMPTY : rien (fond noir)

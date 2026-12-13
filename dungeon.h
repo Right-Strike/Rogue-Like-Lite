@@ -47,6 +47,7 @@ typedef struct {
     // La salle possede ses squelettes. Une salle vide a un pointeur NULL.
     struct Monster *monstres;
     int nbMonstres;
+    int reserve;             // emplacements deja tires pour la premiere entree
 
     // Tuiles de TOUTE la case (salle + bouts de passages qui la traversent)
     unsigned char tiles[CELL_H][CELL_W];
@@ -57,6 +58,7 @@ typedef struct {
     Room *rooms;             // tableau qui grandit au fur et a mesure (realloc)
     int nbRooms;             // la salle 0 est la salle de depart
     int capacity;
+    int sallesExplorees;     // hors depart et sans compter les revisites
 
     // Table de hachage : retrouve vite la salle d'une case (gx, gy),
     // meme quand il y a des milliers de salles.
@@ -74,6 +76,7 @@ typedef struct {
 DungeonTextures loadDungeonTextures(void);
 void unloadDungeonTextures(DungeonTextures *tex);
 
+int palierDonjon(const Dungeon *d);
 void initDungeon(Dungeon *d);                         // salle de depart + sa voisine
 void freeDungeon(Dungeon *d);                         // libere la memoire
 void updateDungeon(Dungeon *d, Vector2 position);     // cree les salles autour du joueur
