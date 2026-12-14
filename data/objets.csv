@@ -1,0 +1,11 @@
+nom;effet;valeur;rarete;icone
+Potion de soin;soin;30;commun;0
+Grande potion;soin;60;rare;1
+Epee en fer;arme;5;commun;2
+Epee en or;arme;10;rare;3
+Epee en diamant;arme;18;tres_rare;4
+Bouclier en bois;defense;15;commun;5
+Bouclier en fer;defense;25;rare;6
+Bouclier en or;defense;35;rare;7
+Bouclier en diamant;defense;50;tres_rare;8
+Bottes;vitesse;15;commun;9

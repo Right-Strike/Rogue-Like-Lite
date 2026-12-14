@@ -26,6 +26,7 @@ static void tirer(Tirs *tirs, const Monster *m, Vector2 cible)
     f->direction = dir;  // Figee a la sortie de l'arc.
     f->position = (Vector2){m->centre.x + dir.x * 13, m->centre.y + dir.y * 13};
     f->salle = m->interieur;
+    f->degats = m->degats;
     jouerBruit(SON_FLECHE);
 }
 
@@ -78,7 +79,7 @@ void actualiserTirs(Tirs *tirs, Dungeon *d, Room *salle, Player *joueur,
             zone.x += (anciensPieds.x - pieds.x) * (1 - t);
             zone.y += (anciensPieds.y - pieds.y) * (1 - t);
             if (CheckCollisionCircleRec(f.position, RAYON_FLECHE, zone)) {
-                blesserJoueur(joueur, DEGATS_FLECHE);
+                blesserJoueur(joueur, f.degats);
                 active = false;
                 break;
             }
@@ -157,7 +158,7 @@ void actualiserDistance(Monster *m, Room *salle, Tirs *tirs, Player *joueur,
             } else {
                 jouerBruit(SON_FEU); // le sort explose meme en cas d'esquive
                 if (distanceEntre(pieds, m->cibleFeu) <= RAYON_FEU)
-                    blesserJoueur(joueur, DEGATS_FEU);
+                    blesserJoueur(joueur, m->degats);
             }
             if (m->tempsAnimation >= attente + suite) m->tempsAnimation = attente;
         }

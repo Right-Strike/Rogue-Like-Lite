@@ -16,9 +16,23 @@
 // ---- Grille infinie de salles ----
 // Le monde est decoupe en "cases" de CELL_W x CELL_H tuiles.
 // Chaque case contient au plus une salle, centree dedans.
-// Plus la case est grande par rapport aux salles, plus les passages sont longs.
-#define CELL_W 27
-#define CELL_H 22
+// Plus la case est grande par rapport aux salles, plus les couloirs sont longs.
+// (entre deux salles : 12 a 18 cases a l'horizontale, 15 a 21 a la verticale)
+#define CELL_W 37
+#define CELL_H 34
+
+// Portes : pas forcement au milieu des murs.
+// Les portes du haut et du bas restent a 6 cases au plus du milieu de la case,
+// pour que les couloirs verticaux ne croisent jamais les couloirs horizontaux.
+#define DECALAGE_PORTE_V 6
+
+// Couloirs : un simple coude pour rejoindre la porte d'en face (ou tout droit
+// si elles sont alignees), et parfois un zigzag en plus.
+#define CHANCE_ZIGZAG   35        // % de couloirs en zigzag
+#define DECALAGE_MIN_H  5         // ampleur d'un zigzag (couloirs gauche/droite)
+#define DECALAGE_MAX_H  7
+#define DECALAGE_MIN_V  5         // ampleur d'un zigzag (couloirs haut/bas)
+#define DECALAGE_MAX_V  6
 
 // Chance (en %) qu'une nouvelle salle ait une sortie vers une case encore vide.
 // Chaque salle a quand meme toujours au moins une sortie vers l'inconnu.
@@ -34,20 +48,62 @@
 typedef enum {
     TILE_EMPTY,   // en dehors des salles (noir)
     TILE_FLOOR,   // sol
-    TILE_WALL     // mur
+    TILE_WALL,    // mur
+    TILE_OBSTACLE, // sol avec une caisse, un tonneau ou un brasero (bloque le passage)
+    TILE_GRILLE   // sortie fermee par une grille tant qu'il reste des monstres (voir grilles.c)
 } Tile;
+
+// ---- Decoration (voir decor.c) ----
+#define MAX_DECORS 48
+
+typedef enum {
+    DECOR_TORCHE_HAUT,   // accrochee sur un mur du haut
+    DECOR_TORCHE_BAS,    // posee sur un mur du bas
+    DECOR_BRASERO,       // obstacle
+    DECOR_TONNEAU,       // obstacle
+    DECOR_CAISSE,        // obstacle
+    DECOR_COFFRE         // obstacle, s'ouvre avec E quand la salle est vide (voir objets.c)
+} TypeDecor;
+
+typedef struct {
+    int x, y;                // tuile dans le monde
+    unsigned char type;      // un TypeDecor
+    unsigned char ouvert;    // pour un coffre : 1 s'il a deja ete ouvert
+} ObjetDecor;
+
+// Objet pose par terre (sorti d'un coffre), en attente d'etre ramasse
+#define MAX_BUTIN 4
+typedef struct {
+    float x, y;              // position au sol, en pixels dans le monde
+    float age;               // secondes depuis sa sortie du coffre (saut puis chute)
+    int objet;               // numero dans data/objets.csv
+} ObjetSol;
 
 typedef struct {
     int gx, gy;              // position de la case dans la grille (peut etre negative)
     int x, y;                // coin haut-gauche de la salle dans le monde (en tuiles)
     int width, height;       // taille de la salle (en tuiles)
     bool exits[4];           // sortie dans chaque direction (UP, DOWN, LEFT, RIGHT)
+    int portes[4];           // milieu de chaque porte (3 cases de large), en tuiles du monde :
+                             // x pour UP et DOWN, y pour LEFT et RIGHT
     bool visible;            // la salle a deja ete visitee
 
     // La salle possede ses squelettes. Une salle vide a un pointeur NULL.
     struct Monster *monstres;
     int nbMonstres;
     int reserve;             // emplacements deja tires pour la premiere entree
+
+    // Grilles des sorties : fermees quand le joueur entre et qu'il reste des monstres
+    bool grillesFermees;
+    float grilles;           // animation : 0 = levees, 1 = baissees
+
+    // Torches, braseros, caisses, tonneaux et coffre de la salle
+    ObjetDecor decors[MAX_DECORS];
+    int nbDecors;
+
+    // Objets sortis du coffre, pas encore ramasses
+    ObjetSol butin[MAX_BUTIN];
+    int nbButin;
 
     // Tuiles de TOUTE la case (salle + bouts de passages qui la traversent)
     unsigned char tiles[CELL_H][CELL_W];

@@ -1,5 +1,6 @@
 #include "dungeon.h"
 #include "monster.h"
+#include "decor.h"
 #include "raylib.h"
 #include <math.h>
 #include <stdio.h>
@@ -132,38 +133,126 @@ static void setTile(Dungeon *d, int tileX, int tileY, int type)
 //  Passages entre deux salles voisines
 // ---------------------------------------------------------------------------
 
-// Passage horizontal de 3 cases de haut, de la salle de gauche a celle de droite
+// Un couloir fait 3 cases de large. Il part de la porte d'une salle et arrive
+// a la porte de la salle d'en face. Si les portes ne sont pas alignees, il fait
+// un coude ; parfois il fait en plus un zigzag. Les virages sont toujours dans
+// l'espace entre les deux salles. Les murs sont poses ensuite tout autour.
+//
+//   salle A ##            ##### salle B
+//           ...######     ...           (exemple : un coude vers le bas)
+//           .........     ...
+//           ######...######..
+//                ............
+//
+// On travaille dans un repere "le long du couloir" (a) et "en travers" (b),
+// pour ecrire le meme code pour les couloirs horizontaux et verticaux.
+
+// Sol de 3 cases de large sur un rectangle du repere (a, b)
+static void creuser(Dungeon *d, bool horizontal, int a0, int a1, int b0, int b1)
+{
+    if (a0 > a1) { int t = a0; a0 = a1; a1 = t; }
+    if (b0 > b1) { int t = b0; b0 = b1; b1 = t; }
+    for (int a = a0; a <= a1; a++)
+        for (int b = b0 - 1; b <= b1 + 1; b++) {
+            if (horizontal) setTile(d, a, b, TILE_FLOOR);
+            else            setTile(d, b, a, TILE_FLOOR);
+        }
+}
+
+static int auHasard(int mini, int maxi)
+{
+    return (maxi <= mini) ? mini : mini + rand() % (maxi - mini + 1);
+}
+
+static int borner(int v, int mini, int maxi)
+{
+    return v < mini ? mini : (v > maxi ? maxi : v);
+}
+
+// debut, fin     : murs des deux salles (le long du couloir)
+// depart, arrivee: milieu des deux portes (en travers)
+// bMin, bMax     : le couloir reste entre ces deux lignes (ou colonnes)
+static void creuserCouloir(Dungeon *d, bool horizontal, int debut, int fin,
+                           int depart, int arrivee, int bMin, int bMax)
+{
+    int ecart = fin - debut;             // place entre les deux murs
+    int decMin = horizontal ? DECALAGE_MIN_H : DECALAGE_MIN_V;
+    int decMax = horizontal ? DECALAGE_MAX_H : DECALAGE_MAX_V;
+
+    // Nombre de virages : 0 = tout droit, 1 = un coude, 2 ou 3 = zigzag
+    int nb = (depart == arrivee) ? 0 : 1;
+    if (rand() % 100 < CHANCE_ZIGZAG && ecart >= 12)
+        nb = (ecart >= 20 && rand() % 2) ? 3 : 2;
+
+    // Positions des virages, a 4 cases ou plus des murs des salles
+    int virages[3];
+    if (nb > 0) {
+        int pas = (ecart - 8) / nb;
+        for (int k = 0; k < nb; k++) {
+            int lo = debut + 4 + k * pas;
+            int hi = (k == nb - 1) ? fin - 4 : debut + 4 + (k + 1) * pas - 1;
+            if (k > 0 && lo < virages[k - 1] + 6) lo = virages[k - 1] + 6;   // virages espaces
+            lo = borner(lo, debut + 4, fin - 4);
+            hi = borner(hi, lo, fin - 4);
+            virages[k] = auHasard(lo, hi);
+        }
+    }
+
+    // Niveaux successifs (en travers) : porte de depart, ..., porte d'arrivee.
+    // Pour un zigzag, les niveaux du milieu partent d'un cote puis de l'autre.
+    int niveaux[4];
+    niveaux[0] = depart;
+    int signe = (rand() % 2) ? 1 : -1;
+    for (int k = 1; k < nb; k++) {
+        int base = depart + (arrivee - depart) * k / nb;
+        niveaux[k] = borner(base + signe * auHasard(decMin, decMax), bMin, bMax);
+        signe = -signe;
+    }
+    niveaux[nb] = arrivee;
+
+    // Creuser : morceaux droits + morceaux en travers aux virages
+    int a = debut;
+    for (int k = 0; k < nb; k++) {
+        creuser(d, horizontal, a, virages[k], niveaux[k], niveaux[k]);
+        creuser(d, horizontal, virages[k] - 1, virages[k] + 1, niveaux[k], niveaux[k + 1]);
+        a = virages[k];
+    }
+    creuser(d, horizontal, a, fin, niveaux[nb], niveaux[nb]);
+
+    // Murs : toute case vide qui touche le sol du couloir devient un mur
+    for (int a2 = debut; a2 <= fin; a2++)
+        for (int b = bMin - 2; b <= bMax + 2; b++) {
+            int x = horizontal ? a2 : b, y = horizontal ? b : a2;
+            if (tileAt(d, x, y) != TILE_EMPTY) continue;
+            bool toucheSol = false;
+            for (int dy = -1; dy <= 1 && !toucheSol; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                    if (tileAt(d, x + dx, y + dy) == TILE_FLOOR) { toucheSol = true; break; }
+            if (toucheSol) setTile(d, x, y, TILE_WALL);
+        }
+}
+
+// Couloir horizontal, de la salle de gauche a celle de droite.
+// Il peut monter ou descendre dans toute la hauteur de la case : il est entre
+// les deux salles, la ou les couloirs verticaux ne passent jamais.
 static void carvePassageH(Dungeon *d, int gauche, int droite)
 {
     const Room *g = &d->rooms[gauche];
     const Room *dr = &d->rooms[droite];
-
-    int cy = g->gy * CELL_H + CELL_H / 2;   // ligne du milieu commune
-    int x0 = g->x + g->width - 1;           // mur droit de la salle de gauche
-    int x1 = dr->x;                         // mur gauche de la salle de droite
-
-    for (int x = x0; x <= x1; x++) {
-        for (int k = -1; k <= 1; k++) setTile(d, x, cy + k, TILE_FLOOR);
-        if (tileAt(d, x, cy - 2) != TILE_FLOOR) setTile(d, x, cy - 2, TILE_WALL);
-        if (tileAt(d, x, cy + 2) != TILE_FLOOR) setTile(d, x, cy + 2, TILE_WALL);
-    }
+    int haut = g->gy * CELL_H;
+    creuserCouloir(d, true, g->x + g->width - 1, dr->x,
+                   g->portes[RIGHT], dr->portes[LEFT], haut + 3, haut + CELL_H - 4);
 }
 
-// Passage vertical de 3 cases de large, de la salle du haut a celle du bas
+// Couloir vertical, de la salle du haut a celle du bas.
+// Il reste sous les salles (pres du milieu de la case).
 static void carvePassageV(Dungeon *d, int haut, int bas)
 {
     const Room *h = &d->rooms[haut];
     const Room *b = &d->rooms[bas];
-
-    int cx = h->gx * CELL_W + CELL_W / 2;   // colonne du milieu commune
-    int y0 = h->y + h->height - 1;          // mur du bas de la salle du haut
-    int y1 = b->y;                          // mur du haut de la salle du bas
-
-    for (int y = y0; y <= y1; y++) {
-        for (int k = -1; k <= 1; k++) setTile(d, cx + k, y, TILE_FLOOR);
-        if (tileAt(d, cx - 2, y) != TILE_FLOOR) setTile(d, cx - 2, y, TILE_WALL);
-        if (tileAt(d, cx + 2, y) != TILE_FLOOR) setTile(d, cx + 2, y, TILE_WALL);
-    }
+    int cx = h->gx * CELL_W + CELL_W / 2;
+    creuserCouloir(d, false, h->y + h->height - 1, b->y,
+                   h->portes[DOWN], b->portes[UP], cx - DECALAGE_PORTE_V, cx + DECALAGE_PORTE_V);
 }
 
 // Relie la salle a a sa voisine b, qui est dans la direction dir
@@ -214,6 +303,8 @@ static int createRoom(Dungeon *d, int gx, int gy, bool depart)
     r->x = gx * CELL_W + (CELL_W - r->width) / 2;    // salle centree dans sa case
     r->y = gy * CELL_H + (CELL_H - r->height) / 2;
     r->visible = false;
+    r->grillesFermees = false;
+    r->grilles = 0.0f;
     memset(r->tiles, TILE_EMPTY, sizeof r->tiles);
     memset(r->variant, 0, sizeof r->variant);
 
@@ -247,6 +338,20 @@ static int createRoom(Dungeon *d, int gx, int gy, bool depart)
         }
     }
 
+    // ---- Position des portes (pas forcement au milieu du mur) ----
+    // Une porte fait 3 cases : son milieu reste a 3 cases ou plus des coins.
+    int cx = gx * CELL_W + CELL_W / 2;
+    for (int dir = 0; dir < 4; dir++) {
+        if (dir == LEFT || dir == RIGHT) {
+            r->portes[dir] = auHasard(r->y + 3, r->y + r->height - 4);
+        } else {
+            int mini = r->x + 3, maxi = r->x + r->width - 4;
+            if (mini < cx - DECALAGE_PORTE_V) mini = cx - DECALAGE_PORTE_V;
+            if (maxi > cx + DECALAGE_PORTE_V) maxi = cx + DECALAGE_PORTE_V;
+            r->portes[dir] = auHasard(mini, maxi);
+        }
+    }
+
     d->nbRooms++;
     tableInsert(d, index);
 
@@ -268,6 +373,11 @@ static int createRoom(Dungeon *d, int gx, int gy, bool depart)
             carvePassage(d, index, voisine, dir);
         }
     }
+
+    // Decoration AVANT les monstres : ils ne doivent pas apparaitre sur un obstacle.
+    // On reprend l'adresse : les passages ont pu creer d'autres appels sur le tableau.
+    r = &d->rooms[index];
+    decorerSalle(r, depart);
 
     // Une seule fois, quand le sol, les murs et les passages sont prets.
     r->monstres = NULL;
@@ -355,6 +465,7 @@ void updateDungeon(Dungeon *d, Vector2 position)
         int bonus = palierDonjon(d);
         r->nbMonstres += (bonus < r->reserve) ? bonus : r->reserve;
         r->reserve = 0; // plus de renforts au retour, meme si le palier change
+        renforcerMonstres(r, palierDonjon(d));   // PV et degats selon le niveau
     }
     ensureNeighbors(d, index);   // les salles d'a cote existent avant qu'on les voie
 }
@@ -481,7 +592,7 @@ void drawDungeon(const Dungeon *d, const DungeonTextures *tex, Camera2D camera)
         for (int x = xMin; x <= xMax; x++) {
             int tuile = tileAt(d, x, y);
 
-            if (tuile == TILE_FLOOR) {
+            if (tuile == TILE_FLOOR || tuile == TILE_OBSTACLE || tuile == TILE_GRILLE) {   // sol dessous
                 drawTile(tex->sol, x, y, DALLE);
 
                 // Ombre portee par le mur juste au-dessus
