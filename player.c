@@ -1,4 +1,5 @@
 #include "player.h"
+#include "objets.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -15,19 +16,34 @@ void resetPlayer(Player *p)
     p->rect = (Rectangle){ 0, 0, HITBOX_W, HITBOX_H };
     p->regardeAGauche = false;
 
+    p->direction = VERS_DROITE;
+    p->directionAttaque = VERS_DROITE;
+    p->vitesse = (Vector2){ 0.0f, 0.0f };
+    p->distanceAnim = 0.0f;
+    p->appuyait = false;
+    for (int i = 0; i < MAX_POUSSIERE; i++) p->poussiere[i].age = 1.0f;   // aucune
+
     p->enMouvement = false;
     p->frame = 0;
-    p->timerAnim = 0.0f;
     p->pv = PV_MAX;
     p->tempsImpact = 0.0f;
     p->enAttaque = false;
     p->tempsAttaque = 0.0f;
     p->rechargeAttaque = 0.0f;
+
+    for (int i = 0; i < TAILLE_INVENTAIRE; i++) {
+        p->inventaire[i].objet = -1;
+        p->inventaire[i].quantite = 0;
+    }
+    p->arme = p->bouclier = p->bottes = -1;
 }
 
 void blesserJoueur(Player *p, int degats)
 {
     if (p->pv <= 0 || degats <= 0) return;
+    // Le bouclier retire un pourcentage des degats (au moins 1 degat passe)
+    degats = degats * (100 - reductionDegats(p)) / 100;
+    if (degats < 1) degats = 1;
     p->pv -= degats;
     if (p->pv < 0) p->pv = 0;
     p->tempsImpact = 0.16f;
@@ -90,6 +106,8 @@ static void deplacer(Player *p, const Dungeon *d, float dx, float dy)
 
         if (!collisionMur(d, position)) {
             p->rect.x = position.x;
+        } else {
+            p->vitesse.x = 0.0f;   // contre un mur : on ne garde pas l'elan
         }
     }
 
@@ -99,27 +117,43 @@ static void deplacer(Player *p, const Dungeon *d, float dx, float dy)
 
         if (!collisionMur(d, position)) {
             p->rect.y = position.y;
+        } else {
+            p->vitesse.y = 0.0f;
         }
     }
 }
 
-// Fait avancer l'animation de marche, ou revient a l'image de repos
-static void animer(Player *p)
+// Les jambes avancent selon la distance parcourue : elles ralentissent quand
+// le chevalier freine, et il ne "patine" jamais sur place.
+static void animer(Player *p, float vitesse, float dt)
 {
-    if (p->enMouvement) {
-        p->timerAnim += GetFrameTime();
-        if (p->timerAnim >= DUREE_FRAME) {
-            p->timerAnim -= DUREE_FRAME;
-            p->frame = (p->frame + 1) % NB_FRAMES;
-        }
+    if (vitesse > 15.0f) {
+        p->enMouvement = true;
+        p->distanceAnim += vitesse * dt;
+        p->frame = 1 + (int)(p->distanceAnim / PAS_ANIMATION) % IMAGES_MARCHE_JOUEUR;
     } else {
-        p->frame = 0;
-        p->timerAnim = 0.0f;
+        p->enMouvement = false;
+        p->distanceAnim = 0.0f;
+        p->frame = 0;                    // image de repos
+    }
+}
+
+static void souleverPoussiere(Player *p)
+{
+    float piedsX = p->rect.x + p->rect.width / 2.0f;
+    float piedsY = p->rect.y + p->rect.height;
+    int places = 3;
+    for (int i = 0; i < MAX_POUSSIERE && places > 0; i++) {
+        if (p->poussiere[i].age < 0.45f) continue;          // deja utilisee
+        p->poussiere[i].position = (Vector2){ piedsX - 6.0f + 6.0f * (3 - places), piedsY - 2.0f };
+        p->poussiere[i].age = 0.0f;
+        places--;
     }
 }
 
 void updatePlayer(Player *p, const Dungeon *d)
 {
+    float dt = GetFrameTime();
     float dx = 0.0f;
     float dy = 0.0f;
 
@@ -128,23 +162,47 @@ void updatePlayer(Player *p, const Dungeon *d)
     if (IsKeyDown(KEY_D)) dx += 1.0f;
     if (IsKeyDown(KEY_W)) dy -= 1.0f;
     if (IsKeyDown(KEY_S)) dy += 1.0f;
+    bool appuie = (dx != 0.0f || dy != 0.0f);
 
-    // Garder le meme cote pour le dessin et la zone de degats pendant le coup.
-    if (!p->enAttaque && dx != 0.0f) {
-        p->regardeAGauche = dx < 0.0f;
+    // Direction du regard : on la garde pendant un coup.
+    // En diagonale, c'est l'horizontale qui compte (le dessin est de profil).
+    if (!p->enAttaque && appuie) {
+        if (dx != 0.0f) {
+            p->direction = dx < 0.0f ? VERS_GAUCHE : VERS_DROITE;
+            p->regardeAGauche = dx < 0.0f;
+        } else {
+            p->direction = dy < 0.0f ? VERS_HAUT : VERS_BAS;
+        }
     }
-
-    p->enMouvement = (dx != 0.0f || dy != 0.0f);
-
-    float distance = VITESSE_JOUEUR * GetFrameTime();
 
     // En diagonale, garder la meme vitesse totale.
     if (dx != 0.0f && dy != 0.0f) {
-        distance *= 0.70710678f;  // 1 / racine de 2
+        dx *= 0.70710678f;  // 1 / racine de 2
+        dy *= 0.70710678f;
     }
 
-    deplacer(p, d, dx * distance, dy * distance);
-    animer(p);
+    // Inertie : la vitesse se rapproche peu a peu de la vitesse voulue
+    float avant = hypotf(p->vitesse.x, p->vitesse.y);
+    float k = (appuie ? ACCELERATION : FREINAGE) * dt;
+    if (k > 1.0f) k = 1.0f;
+    float vitesseMax = VITESSE_JOUEUR * (1.0f + bonusVitesse(p) / 100.0f);   // bottes
+    p->vitesse.x += (dx * vitesseMax - p->vitesse.x) * k;
+    p->vitesse.y += (dy * vitesseMax - p->vitesse.y) * k;
+    if (!appuie && fabsf(p->vitesse.x) < 3.0f) p->vitesse.x = 0.0f;
+    if (!appuie && fabsf(p->vitesse.y) < 3.0f) p->vitesse.y = 0.0f;
+
+    deplacer(p, d, p->vitesse.x * dt, p->vitesse.y * dt);
+    float vitesse = hypotf(p->vitesse.x, p->vitesse.y);
+
+    // Un peu de poussiere quand il demarre et quand il lache la touche en courant
+    bool demarre = appuie && avant < 15.0f;
+    bool freine = !appuie && p->appuyait && avant > VITESSE_JOUEUR * 0.6f;
+    if (demarre || freine) souleverPoussiere(p);
+    p->appuyait = appuie;
+    for (int i = 0; i < MAX_POUSSIERE; i++)
+        if (p->poussiere[i].age < 1.0f) p->poussiere[i].age += dt;
+
+    animer(p, vitesse, dt);
 }
 
 bool actualiserAttaqueJoueur(Player *p, float dt)
@@ -175,6 +233,7 @@ bool actualiserAttaqueJoueur(Player *p, float dt)
         p->enAttaque = true;
         p->tempsAttaque = 0.0f;
         p->rechargeAttaque = COOLDOWN_ATTAQUE;
+        p->directionAttaque = p->direction;
     }
     return false;
 }
@@ -184,6 +243,21 @@ void drawPlayer(const Player *p)
     float piedsX = p->rect.x + p->rect.width / 2.0f;   // milieu des pieds
     float piedsY = p->rect.y + p->rect.height;         // bas des pieds
     Color teinte = p->tempsImpact > 0.0f ? (Color){255, 104, 104, 255} : WHITE;
+
+    // Poussiere soulevee au demarrage et au freinage
+    for (int i = 0; i < MAX_POUSSIERE; i++) {
+        float a = p->poussiere[i].age / 0.45f;
+        if (a >= 1.0f) continue;
+        float r = 4.0f + 9.0f * a;
+        DrawEllipse((int)p->poussiere[i].position.x, (int)(p->poussiere[i].position.y - 6.0f * a),
+                    r, r * 0.6f, Fade((Color){ 170, 170, 185, 255 }, 0.6f * (1.0f - a)));
+    }
+
+    // Petite fente vers le bas ou le haut pendant un coup vertical
+    if (p->enAttaque && p->tempsAttaque < 0.15f) {
+        if (p->directionAttaque == VERS_HAUT) piedsY -= 3.0f;
+        if (p->directionAttaque == VERS_BAS)  piedsY += 3.0f;
+    }
 
     // Ombre sous les pieds (donne l'impression de relief)
     DrawEllipse((int)piedsX, (int)piedsY,
@@ -228,6 +302,19 @@ void drawPlayer(const Player *p)
         DrawTexturePro(p->texture, source, dest, (Vector2){ 0, 0 }, 0.0f, teinte);
     } else {
         DrawRectangleRec(p->rect, p->tempsImpact > 0.0f ? RED : BLUE);
+    }
+
+    // Arc d'epee pour les coups vers le haut et vers le bas.
+    // (A gauche et a droite, la planche d'attaque montre deja le coup.)
+    if (p->enAttaque && (p->directionAttaque == VERS_HAUT || p->directionAttaque == VERS_BAS)) {
+        float t = p->tempsAttaque / (NB_POSES * DUREE_POSE_ATTAQUE);   // 0 -> 1
+        float balayage = fminf(1.0f, t * 2.2f);
+        float debut = (p->directionAttaque == VERS_HAUT) ? 195.0f : 15.0f;
+        float fin = debut + 150.0f * balayage;
+        Vector2 centre = { piedsX, piedsY - 22.0f };
+        float alpha = 1.0f - t;
+        DrawRing(centre, 31.0f, 38.0f, debut, fin, 24, Fade(WHITE, 0.9f * alpha));
+        DrawRing(centre, 28.0f, 31.0f, debut, fin, 24, Fade((Color){ 150, 200, 255, 255 }, 0.5f * alpha));
     }
 }
 

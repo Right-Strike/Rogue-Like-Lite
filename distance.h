@@ -10,6 +10,7 @@ typedef struct {
     Vector2 position;
     Vector2 direction;
     Rectangle salle;
+    int degats;              // ceux de l'archer au moment du tir
 } Fleche;
 
 typedef struct {

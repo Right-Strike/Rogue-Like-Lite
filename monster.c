@@ -1,7 +1,9 @@
 #include "monster.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 _Static_assert(SALLES_PAR_PALIER > 0 && PALIERS_MAX >= 0, "Verifier les paliers");
 
@@ -22,6 +24,53 @@ _Static_assert(0 <= MIN_GRANDE_SALLE && MIN_GRANDE_SALLE <= MAX_GRANDE_SALLE,
 #define DUREE_PAS          0.12f
 #define DUREE_POSE         0.08f
 #define RECHARGE_ATTAQUE   0.20f
+
+// PV et degats de base de chaque type, avant le bonus de niveau
+typedef struct { int pv; int degats; } StatsMonstre;
+static StatsMonstre stats[NB_TYPES_MONSTRES] = {
+    [SQUELETTE] = { PV_SQUELETTE, DEGATS_SQUELETTE },
+    [ARCHER]    = { PV_ARCHER,    DEGATS_FLECHE },
+    [MAGICIEN]  = { PV_MAGICIEN,  DEGATS_FEU },
+};
+
+// Format : type;pv;degats   (1re ligne = en-tete), type = squelette, archer ou magicien
+void chargerStatsMonstres(const char *chemin)
+{
+    FILE *f = fopen(chemin, "r");
+    if (f == NULL) {
+        TraceLog(LOG_WARNING, "%s introuvable : statistiques par defaut", chemin);
+        return;
+    }
+    const char *noms[NB_TYPES_MONSTRES] = { "squelette", "archer", "magicien" };
+    char ligne[128];
+    int numero = 0;
+    while (fgets(ligne, sizeof ligne, f)) {
+        numero++;
+        ligne[strcspn(ligne, "\r\n")] = '\0';
+        if (numero == 1 || ligne[0] == '\0' || ligne[0] == '#') continue;
+        char nom[32];
+        int pv, degats;
+        if (sscanf(ligne, "%31[^;];%d;%d", nom, &pv, &degats) != 3 || pv <= 0 || degats < 0) {
+            TraceLog(LOG_WARNING, "%s, ligne %d ignoree", chemin, numero);
+            continue;
+        }
+        for (int t = 0; t < NB_TYPES_MONSTRES; t++)
+            if (strcmp(nom, noms[t]) == 0) stats[t] = (StatsMonstre){ pv, degats };
+    }
+    fclose(f);
+}
+
+static void appliquerStats(Monster *m, int palier)
+{
+    m->pvMax = (int)lroundf(stats[m->type].pv * (1.0f + GAIN_PV_PALIER * palier));
+    m->pv = m->pvMax;
+    m->degats = (int)lroundf(stats[m->type].degats * (1.0f + GAIN_DEGATS_PALIER * palier));
+}
+
+void renforcerMonstres(Room *salle, int palier)
+{
+    for (int i = 0; i < salle->nbMonstres; i++) appliquerStats(&salle->monstres[i], palier);
+}
 
 // Textures partagees entre toutes les salles.
 static Texture2D chargerPixelArt(const char *nom)
@@ -114,7 +163,7 @@ void peuplerSalle(Room *salle)
     if (!libres || !n) return;
     // Preparer les renforts sur des cases libres. Ils ne sont ni dessines
     // ni solides tant que la salle n'a pas ete decouverte.
-    int capacite = n + PALIERS_MAX;
+    int capacite = n + BONUS_MONSTRES_MAX;
     salle->monstres = calloc(capacite, sizeof(Monster));
     if (!salle->monstres) {
         TraceLog(LOG_WARNING, "Impossible de creer les monstres de la salle");
@@ -143,7 +192,7 @@ void peuplerSalle(Room *salle)
             magiciens++;
             m->prochainSaut = GetRandomValue(TP_MIN_MS, TP_MAX_MS) / 1000.0f;
         }
-        m->pv = PV_SQUELETTE;
+        appliquerStats(m, 0);   // niveau applique a la decouverte de la salle
         m->restePas = (float)((salle->nbMonstres * 13) % 32);
         m->centre = cases[GetRandomValue(0, libres - 1)];
         m->interieur = interieur;
@@ -345,4 +394,11 @@ void drawMonster(const Monster *m, Texture2D texture)
     DrawEllipse((int)m->centre.x, (int)piedsY, 13 * echelle, 3 * echelle, Fade(BLACK, 0.35f));
     float opacite = 1.0f - 0.75f * (m->portail / DUREE_PORTAIL);
     DrawTexturePro(texture, source, dest, (Vector2){0, 0}, 0.0f, Fade(WHITE, opacite));
+
+    // Petite barre de vie, seulement quand le monstre est blesse
+    if (m->pv > 0 && m->pv < m->pvMax) {
+        float l = 24.0f, x = m->centre.x - l / 2.0f, y = piedsY - 44.0f * echelle;
+        DrawRectangle((int)x - 1, (int)y - 1, (int)l + 2, 5, (Color){ 20, 12, 24, 220 });
+        DrawRectangle((int)x, (int)y, (int)(l * m->pv / m->pvMax), 3, (Color){ 230, 60, 60, 255 });
+    }
 }

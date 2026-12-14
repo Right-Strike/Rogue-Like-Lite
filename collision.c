@@ -1,6 +1,7 @@
 #include "collision.h"
 #include "son.h"
 #include "bris.h"
+#include "objets.h"
 
 #include <float.h>
 #include <math.h>
@@ -97,8 +98,9 @@ static Rectangle avancer(Rectangle depart, Rectangle cible, const Obstacles *obs
 
 // Le joueur peut changer de salle, y compris pendant un long deplacement.
 // Les monstres restent dans leur salle et ont donc des obstacles fixes.
+// 'sol' (monstres) : verifie aussi les tuiles, pour ne pas traverser caisses et braseros.
 static Rectangle limiterTrajet(Rectangle depart, Rectangle cible, Dungeon *donjon,
-                               const Obstacles *fixes)
+                               const Obstacles *fixes, const Dungeon *sol)
 {
     float dx = cible.x - depart.x;
     float dy = cible.y - depart.y;
@@ -116,7 +118,7 @@ static Rectangle limiterTrajet(Rectangle depart, Rectangle cible, Dungeon *donjo
             Obstacles proches = obstaclesSalle(salleDuJoueur(donjon, centre(position)), NULL);
             position = avancer(position, suivant, &proches, donjon);
         } else {
-            position = avancer(position, suivant, fixes, NULL);
+            position = avancer(position, suivant, fixes, sol);
         }
         if (position.x != suivant.x) cible.x = position.x;
         if (position.y != suivant.y) cible.y = position.y;
@@ -141,15 +143,15 @@ static bool peutToucherJoueur(const Monster *m, Rectangle joueur, Vector2 pieds)
     return CheckCollisionRecs(zone, joueur);
 }
 
-static void actualiserMonstre(Monster *m, Room *salle, Player *joueur, Tirs *tirs,
-                             Vector2 pieds, float dt, float cadence)
+static void actualiserMonstre(Monster *m, Room *salle, const Dungeon *donjon, Player *joueur,
+                             Tirs *tirs, Vector2 pieds, float dt, float cadence)
 {
     Rectangle depart = hitboxMonstre(m);
     updateMonster(m, pieds, dt);
     Rectangle cible = hitboxMonstre(m);
     Obstacles obstacles = obstaclesSalle(salle, m);
     obstacles.corps[obstacles.nombre++] = joueur->rect;
-    Rectangle position = limiterTrajet(depart, cible, NULL, &obstacles);
+    Rectangle position = limiterTrajet(depart, cible, NULL, &obstacles, donjon);
 
     if (position.x != cible.x || position.y != cible.y) {
         m->centre = centre(position);
@@ -166,27 +168,29 @@ static void actualiserMonstre(Monster *m, Room *salle, Player *joueur, Tirs *tir
     }
     bool peutToucher = peutToucherJoueur(m, joueur->rect, pieds);
     if (animerMonstre(m, aBouge, peutToucher, dt, cadence)) {
-        blesserJoueur(joueur, DEGATS_SQUELETTE);
+        blesserJoueur(joueur, m->degats);
     }
 }
 
+// Zone touchee par l'epee, dans la direction choisie au debut du coup
 static Rectangle hitboxAttaqueJoueur(const Player *joueur)
 {
+    Rectangle r = joueur->rect;
     Rectangle zone;
+
+    if (joueur->directionAttaque == VERS_HAUT || joueur->directionAttaque == VERS_BAS) {
+        // Coup vertical : meme taille, tournee d'un quart de tour
+        zone.width = HAUTEUR_ATTAQUE;
+        zone.height = PORTEE_ATTAQUE;
+        zone.x = r.x + r.width / 2.0f - zone.width / 2.0f;
+        zone.y = (joueur->directionAttaque == VERS_HAUT) ? r.y - zone.height : r.y + r.height;
+        return zone;
+    }
 
     zone.width = PORTEE_ATTAQUE;
     zone.height = HAUTEUR_ATTAQUE;
-
-    zone.y = joueur->rect.y
-           + joueur->rect.height / 2.0f
-           - zone.height / 2.0f;
-
-    if (joueur->regardeAGauche) {
-        zone.x = joueur->rect.x - zone.width;
-    } else {
-        zone.x = joueur->rect.x + joueur->rect.width;
-    }
-
+    zone.y = r.y + r.height / 2.0f - zone.height / 2.0f;
+    zone.x = (joueur->directionAttaque == VERS_GAUCHE) ? r.x - zone.width : r.x + r.width;
     return zone;
 }
 
@@ -201,7 +205,7 @@ static void attaqueJoueur(Player *joueur, Room *salle)
         Monster *m = &salle->monstres[i];
 
         if (CheckCollisionRecs(attaque, hitboxMonstre(m))) {
-            blesserMonstre(m, DEGATS_JOUEUR);
+            blesserMonstre(m, DEGATS_JOUEUR + bonusArme(joueur));   // + epee equipee
         }
 
         if (m->pv <= 0) {
@@ -232,7 +236,7 @@ void updatePersonnages(Player *joueur, Dungeon *donjon, Tirs *tirs, float dt)
     bool attaquait = joueur->enAttaque;
     bool impact = actualiserAttaqueJoueur(joueur, dt);
     if (!attaquait && joueur->enAttaque) jouerBruit(SON_EPEE);
-    joueur->rect = limiterTrajet(depart, joueur->rect, donjon, NULL);
+    joueur->rect = limiterTrajet(depart, joueur->rect, donjon, NULL, NULL);
     pasJoueur(hypotf(joueur->rect.x-depart.x, joueur->rect.y-depart.y));
     Vector2 pieds = centre(joueur->rect);
     updateDungeon(donjon, pieds);
@@ -247,8 +251,8 @@ void updatePersonnages(Player *joueur, Dungeon *donjon, Tirs *tirs, float dt)
         attaqueJoueur(joueur, salle);
     }
 
-    float cadence = 1.0f + GAIN_CADENCE * palierDonjon(donjon);
+    float cadence = fminf(CADENCE_MAX, CADENCE_DEBUT + GAIN_CADENCE * palierDonjon(donjon));
     for (int i = 0; i < salle->nbMonstres && joueur->pv > 0; i++) {
-        actualiserMonstre(&salle->monstres[i], salle, joueur, tirs, pieds, dt, cadence);
+        actualiserMonstre(&salle->monstres[i], salle, donjon, joueur, tirs, pieds, dt, cadence);
     }
 }

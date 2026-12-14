@@ -5,6 +5,9 @@
 #include "collision.h"
 #include "son.h"
 #include "bris.h"
+#include "decor.h"
+#include "objets.h"
+#include "grilles.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -102,16 +105,36 @@ static void dessinerFinDePartie(void)
     DrawText(relancer, cx - MeasureText(relancer, 20) / 2, cy + 14, 20, GOLD);
 }
 
+// Tout ce qui a des pieds : le joueur, les monstres et les obstacles (caisses,
+// tonneaux, braseros). On les trie par la hauteur de leurs pieds pour que celui
+// qui est plus bas a l'ecran passe devant (vue de 3/4).
+typedef struct {
+    float piedsY;
+    const Monster *monstre;      // non NULL : un monstre
+    const ObjetDecor *decor;     // non NULL : un obstacle
+} Dessin;                        // les deux NULL : le joueur
+
+#define MAX_DESSINS (16 * (MAX_PAR_SALLE + MAX_DECORS) + 1)
+static Dessin dessins[MAX_DESSINS];
+
+static int comparerDessins(const void *a, const void *b)
+{
+    float ya = ((const Dessin *)a)->piedsY, yb = ((const Dessin *)b)->piedsY;
+    return (ya > yb) - (ya < yb);
+}
+
 // Les memes limites que la camera du donjon, avec une marge pour le dessin.
 static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
-                                const TexturesMonstres *textures, Camera2D camera)
+                                const TexturesMonstres *textures,
+                                const DecorTextures *decors, Camera2D camera)
 {
     Vector2 haut = GetScreenToWorld2D((Vector2){0, 0}, camera);
     Vector2 bas = GetScreenToWorld2D((Vector2){GetScreenWidth(), GetScreenHeight()}, camera);
-    int gxMin = (int)floorf((haut.x - TILE_SIZE) / (CELL_W * TILE_SIZE));
-    int gyMin = (int)floorf((haut.y - TILE_SIZE) / (CELL_H * TILE_SIZE));
-    int gxMax = (int)floorf((bas.x + TILE_SIZE) / (CELL_W * TILE_SIZE));
-    int gyMax = (int)floorf((bas.y + TILE_SIZE) / (CELL_H * TILE_SIZE));
+    // Marge de 2 tuiles : un brasero depasse de 2 cases au-dessus de ses pieds.
+    int gxMin = (int)floorf((haut.x - 2 * TILE_SIZE) / (CELL_W * TILE_SIZE));
+    int gyMin = (int)floorf((haut.y - 2 * TILE_SIZE) / (CELL_H * TILE_SIZE));
+    int gxMax = (int)floorf((bas.x + 2 * TILE_SIZE) / (CELL_W * TILE_SIZE));
+    int gyMax = (int)floorf((bas.y + 2 * TILE_SIZE) / (CELL_H * TILE_SIZE));
     float piedsY = joueur->rect.y + joueur->rect.height;
 
     const Room *active = (tirs.indexSalle >= 0 && tirs.indexSalle < d->nbRooms)
@@ -119,22 +142,38 @@ static void dessinerPersonnages(const Dungeon *d, const Player *joueur,
     dessinerEffetsSol(active);
     dessinerBris(textures);
 
-    // Dessiner les monstres derriere le joueur, le joueur, puis ceux devant.
-    for (int passe = 0; passe < 2; passe++) {
-        if (passe == 1) drawPlayer(joueur);
-        for (int gy = gyMin; gy <= gyMax; gy++) {
-            for (int gx = gxMin; gx <= gxMax; gx++) {
-                int index = findRoom(d, gx, gy);
-                if (index < 0) continue;
-                const Room *salle = &d->rooms[index];
-                for (int i = 0; i < salle->nbMonstres; i++) {
-                    const Monster *m = &salle->monstres[i];
-                    bool devant = m->etat == MONSTRE_ATTAQUE ||
-                                  m->centre.y + TAILLE_MONSTRE / 2.0f > piedsY;
-                    if (devant == (passe == 1)) drawMonster(m, textures->personnages[m->type]);
-                }
+    // 1. Faire la liste de tout ce qui doit etre trie
+    int n = 0;
+    dessins[n++] = (Dessin){ piedsY, NULL, NULL };
+    for (int gy = gyMin; gy <= gyMax; gy++) {
+        for (int gx = gxMin; gx <= gxMax; gx++) {
+            int index = findRoom(d, gx, gy);
+            if (index < 0) continue;
+            const Room *salle = &d->rooms[index];
+
+            for (int i = 0; i < salle->nbDecors && n < MAX_DESSINS; i++) {
+                const ObjetDecor *o = &salle->decors[i];
+                if (estObstacle(o)) dessins[n++] = (Dessin){ piedsDecor(o), NULL, o };
+            }
+            for (int i = 0; i < salle->nbMonstres && n < MAX_DESSINS; i++) {
+                const Monster *m = &salle->monstres[i];
+                float y = m->centre.y + TAILLE_MONSTRE / 2.0f;
+                // Un monstre qui attaque reste devant le joueur, comme avant.
+                if (m->etat == MONSTRE_ATTAQUE && y <= piedsY) y = piedsY + 0.5f;
+                dessins[n++] = (Dessin){ y, m, NULL };
             }
         }
+    }
+
+    // 2. Trier du haut vers le bas de l'ecran, puis dessiner dans cet ordre
+    qsort(dessins, n, sizeof dessins[0], comparerDessins);
+    for (int i = 0; i < n; i++) {
+        if (dessins[i].monstre)
+            drawMonster(dessins[i].monstre, textures->personnages[dessins[i].monstre->type]);
+        else if (dessins[i].decor)
+            dessinerObstacle(dessins[i].decor, decors);
+        else
+            drawPlayer(joueur);
     }
     dessinerEffetsDistance(active, &tirs, textures);
 }
@@ -143,6 +182,7 @@ static bool nouveauDonjon(Dungeon *d, Player *joueur)
 {
     arreterSon();
     effacerBris();
+    effacerMessagesObjets();
     tirs = (Tirs){0};
     freeDungeon(d);                            // oublie l'ancien monde (s'il y en a un)
     initDungeon(d);
@@ -161,6 +201,8 @@ int main(void)
     ToggleBorderlessWindowed();
     SetTargetFPS(60);
     initialiserSon();
+    chargerObjets(FICHIER_OBJETS);            // data/objets.csv
+    chargerStatsMonstres(FICHIER_MONSTRES);   // data/monstres.csv
 
     bool menuVisible = true;
 
@@ -173,6 +215,11 @@ int main(void)
     camera.zoom = 1.5f;   // 1.0 = taille normale, plus grand = plus zoome
 
     DungeonTextures texDonjon = loadDungeonTextures();
+    DecorTextures texDecor = chargerDecors();
+    Texture2D icones = {0};
+    if (FileExists("assets/objets.png")) icones = LoadTexture("assets/objets.png");
+    if (IsTextureValid(icones)) SetTextureFilter(icones, TEXTURE_FILTER_POINT);
+    Texture2D texGrille = chargerGrille();
 
     while (donjonPret && !WindowShouldClose()) {
         // ---- Mise a jour ----
@@ -193,6 +240,8 @@ int main(void)
             float dt = GetFrameTime();
             bool vivant = joueur.pv > 0;
             updatePersonnages(&joueur, &dungeon, &tirs, dt);
+            actualiserObjets(&joueur, &dungeon, dt);   // coffres, ramassage, touches 1 a 5
+            actualiserGrilles(&dungeon, &joueur, dt);  // portes fermees tant qu'il reste des monstres
             if (joueur.pv > 0) actualiserMusique(danger(&dungeon, &joueur), dt);
             else if (vivant) arreterSon();
         }
@@ -211,14 +260,24 @@ int main(void)
         } else {
             ClearBackground(BLACK);
 
+            Vector2 piedsJoueur = { joueur.rect.x + joueur.rect.width / 2.0f,
+                                    joueur.rect.y + joueur.rect.height };
+
             BeginMode2D(camera);
                 drawDungeon(&dungeon, &texDonjon, camera);
-                dessinerPersonnages(&dungeon, &joueur, &textures, camera);
+                dessinerLumieres(&dungeon, &texDecor, camera, piedsJoueur);   // penombre + halos
+                dessinerTorchesMurales(&dungeon, &texDecor, camera);
+                dessinerGrilles(&dungeon, texGrille, camera, false);   // grilles du haut et des cotes
+                dessinerButin(&dungeon, icones, camera);
+                dessinerPersonnages(&dungeon, &joueur, &textures, &texDecor, camera);
+                dessinerGrilles(&dungeon, texGrille, camera, true);    // grille du bas, devant le joueur
+                dessinerMessagesObjets();
             EndMode2D();
 
             dessinerProgression(&dungeon);
             if (joueur.pv == 0) dessinerFinDePartie();
             dessinerVie(&joueur);
+            dessinerInventaire(&joueur, icones);
         }
 
         EndDrawing();
@@ -228,6 +287,9 @@ int main(void)
     libererTexturesMonstres(&textures);
     unloadPlayer(&joueur);
     unloadDungeonTextures(&texDonjon);
+    libererDecors(&texDecor);
+    if (IsTextureValid(icones)) UnloadTexture(icones);
+    if (IsTextureValid(texGrille)) UnloadTexture(texGrille);
     freeDungeon(&dungeon);
 
     CloseWindow();
