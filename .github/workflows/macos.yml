@@ -1,0 +1,46 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: macos-15-intel
+            arch: Intel
+          - os: macos-15
+            arch: AppleSilicon
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Raylib
+        run: brew install raylib
+
+      - name: Compile
+        run: |
+          clang *.c -o roguelike \
+          -I"$(brew --prefix raylib)/include" \
+          "$(brew --prefix raylib)/lib/libraylib.a" \
+          -framework OpenGL \
+          -framework Cocoa \
+          -framework IOKit \
+          -framework CoreVideo
+
+      - name: Package
+        run: |
+          mkdir -p distribution
+          cp roguelike distribution/
+          cp -R assets distribution/
+          cd distribution
+          zip -r ../RogueLike-macOS-${{ matrix.arch }}.zip .
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: RogueLike-macOS-${{ matrix.arch }}
+          path: RogueLike-macOS-${{ matrix.arch }}.zip
