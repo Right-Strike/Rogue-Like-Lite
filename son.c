@@ -5,6 +5,15 @@
 #define VOIX 3   // plusieurs attaques peuvent se chevaucher
 #define CHEMIN "assets/sons/"
 
+// Un tour de playlist utilise chaque titre disponible une seule fois.
+// Gains relatifs pour compenser les differences de niveau sonore.
+static const struct { const char *nom; float gain; } titres[] = {
+    {CHEMIN "REMIX_Benger.wav",     1.00f},
+    {CHEMIN "Musique_piano.wav",    0.47f},
+    {CHEMIN "musique_batterie.wav", 0.53f}
+};
+#define NB_TITRES ((int)(sizeof titres / sizeof titres[0]))
+
 typedef struct {
     Music piste;
     bool enLecture;
@@ -12,7 +21,9 @@ typedef struct {
 
 typedef struct {
     bool pret;
-    Piste exploration, combat;
+    Piste exploration[NB_TITRES], combat;
+    int ordre[NB_TITRES], nombre, prochain, courant;
+    bool enPause;
     Sound sons[NB_SONS][VOIX];
     int voix[NB_SONS];
     float restantCombat, fondu;
@@ -40,7 +51,14 @@ void initialiserSon(void)
         return;
     }
     mix.pret = true;
-    mix.exploration = chargerPiste(CHEMIN "REMIX_Benger.wav");
+    mix.courant = -1;
+    for (int i = 0; i < NB_TITRES; i++) {
+        mix.exploration[i] = chargerPiste(titres[i].nom);
+        mix.exploration[i].piste.looping = false;
+        if (IsMusicValid(mix.exploration[i].piste))
+            mix.ordre[mix.nombre++] = i;
+    }
+    mix.prochain = mix.nombre;
     mix.combat = chargerPiste(CHEMIN "musique_remix.wav");
     const char *fichiers[NB_SONS] = {
         CHEMIN "sword.wav", CHEMIN "flechesquelette.wav", CHEMIN "magefeu.wav",
@@ -72,6 +90,53 @@ static void lire(Piste *p, bool active, float volume)
     p->enLecture = active;
 }
 
+static void echanger(int a, int b)
+{
+    int tmp = mix.ordre[a];
+    mix.ordre[a] = mix.ordre[b];
+    mix.ordre[b] = tmp;
+}
+
+static int titreSuivant(void)
+{
+    if (mix.prochain == mix.nombre) {
+        for (int i = mix.nombre - 1; i > 0; i--)
+            echanger(i, GetRandomValue(0, i));
+
+        // Le prochain tour ne doit pas commencer par le titre qui vient de finir.
+        if (mix.nombre > 1 && mix.ordre[0] == mix.courant)
+            echanger(0, GetRandomValue(1, mix.nombre - 1));
+        mix.prochain = 0;
+    }
+    return mix.ordre[mix.prochain++];
+}
+
+static void lireExploration(float volume)
+{
+    if (mix.nombre == 0) return;
+    if (mix.courant >= 0) {
+        Piste *p = &mix.exploration[mix.courant];
+        if (mix.enPause) {
+            if (mix.fondu >= 1) return;
+            SetMusicVolume(p->piste, volume * titres[mix.courant].gain);
+            ResumeMusicStream(p->piste);
+            mix.enPause = false;
+        }
+        lire(p, true, volume * titres[mix.courant].gain);
+        if (IsMusicStreamPlaying(p->piste)) {
+            if (mix.fondu >= 1) {
+                PauseMusicStream(p->piste);
+                mix.enPause = true;
+            }
+            return;
+        }
+        // Fin naturelle du WAV. Rembobiner pour le prochain tour.
+        lire(p, false, 0);
+    }
+    mix.courant = titreSuivant();
+    lire(&mix.exploration[mix.courant], true, volume * titres[mix.courant].gain);
+}
+
 // Un nouvel assaut prolonge le combat sans relancer le morceau a chaque coup.
 void actualiserMusique(bool attaqueEnnemie, float dt)
 {
@@ -85,9 +150,9 @@ void actualiserMusique(bool attaqueEnnemie, float dt)
     if (combat) mix.fondu = fminf(1, mix.fondu + dt / FONDU_COMBAT);
     else mix.fondu = fmaxf(0, mix.fondu - dt / FONDU_EXPLORATION);
 
-    // L'exploration avance en silence pendant le combat et reprend sans coupure.
+    // Une fois le fondu termine, le titre est suspendu jusqu'au retour au calme.
     float angle = mix.fondu * (PI / 2);
-    lire(&mix.exploration, true, VOLUME_EXPLORATION * fmaxf(0, cosf(angle)));
+    lireExploration(VOLUME_EXPLORATION * fmaxf(0, cosf(angle)));
     lire(&mix.combat, combat || mix.fondu > 0, VOLUME_COMBAT * sinf(angle));
 }
 
@@ -148,7 +213,9 @@ void pasEnnemi(float *reste, float trajet, float distance)
 void arreterSon(void)
 {
     if (!mix.pret) return;
-    lire(&mix.exploration, false, 0);
+    if (mix.courant >= 0) lire(&mix.exploration[mix.courant], false, 0);
+    mix.courant = -1;
+    mix.enPause = false;
     lire(&mix.combat, false, 0);
     for (int i = 0; i < NB_SONS; i++)
         for (int v = 0; v < VOIX; v++)
@@ -167,7 +234,8 @@ void libererSon(void)
         }
         if (IsSoundValid(mix.sons[i][0])) UnloadSound(mix.sons[i][0]);
     }
-    if (IsMusicValid(mix.exploration.piste)) UnloadMusicStream(mix.exploration.piste);
+    for (int i = 0; i < NB_TITRES; i++)
+        if (IsMusicValid(mix.exploration[i].piste)) UnloadMusicStream(mix.exploration[i].piste);
     if (IsMusicValid(mix.combat.piste)) UnloadMusicStream(mix.combat.piste);
     CloseAudioDevice();
     mix = (Mixage){0};
