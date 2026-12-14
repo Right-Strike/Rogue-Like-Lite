@@ -22,14 +22,14 @@ jobs:
         run: brew install raylib
 
       - name: Compile
-        run: |
-          clang *.c -o roguelike \
-          -I"$(brew --prefix raylib)/include" \
-          "$(brew --prefix raylib)/lib/libraylib.a" \
-          -framework OpenGL \
-          -framework Cocoa \
-          -framework IOKit \
-          -framework CoreVideo \
+        run: >
+          clang *.c -o roguelike
+          -I"$(brew --prefix raylib)/include"
+          "$(brew --prefix raylib)/lib/libraylib.a"
+          -framework OpenGL
+          -framework Cocoa
+          -framework IOKit
+          -framework CoreVideo
           -framework QuartzCore
 
       - name: Package
