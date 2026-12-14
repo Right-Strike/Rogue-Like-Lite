@@ -94,6 +94,30 @@ Après une mise à jour des fichiers (par exemple après un `git pull`), en cas 
 make clean
 make
 ```
+### Pour installer sur MacOs
+
+1. Installer le compilateur
+xcode-select --install
+
+
+2. Installer Raylib
+Si Homebrew est déjà installé :
+brew install raylib pkg-config
+
+
+Sinon, il faut d'abord installer Homebrew.
+3. Compiler le jeu
+Se placer à la racine du projet, puis exécuter :
+clang *.c -o roguelike \
+$(pkg-config --cflags --libs raylib) \
+-framework OpenGL \
+-framework Cocoa \
+-framework IOKit \
+-framework CoreVideo
+
+
+4. Lancer le jeu
+./roguelike
 
 ---
 
