@@ -29,7 +29,8 @@ jobs:
           -framework OpenGL \
           -framework Cocoa \
           -framework IOKit \
-          -framework CoreVideo
+          -framework CoreVideo \
+          -framework QuartzCore
 
       - name: Package
         run: |
